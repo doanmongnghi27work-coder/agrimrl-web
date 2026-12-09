@@ -16,9 +16,7 @@
     const { useState, useEffect, useRef } = React;
 
     // Địa chỉ Backend FastAPI đang chạy trên máy
- const API_BASE = window.location.protocol === "file:"
-  ? "http://127.0.0.1:8000/api/v1"
-  : "/api/v1";
+ const API_BASE = window.location.protocol === "file:" ? "[http://127.0.0.1:8000/api/v1](http://127.0.0.1:8000/api/v1)" : "/api/v1";
 
     const AVAILABLE_MARKETS = [
       { code: "VN", label: "Việt Nam (BYT)" },
