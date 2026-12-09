@@ -268,7 +268,9 @@ const API_BASE = window.location.protocol === "file:" ? "http://127.0.0.1:8000/a
                 />
 
                 {isSearchOpen && searchResults.length > 0 && (
-                  <div className="absolute left-0 right-0 mt-1.5 max-h-80 overflow-y-auto mrl-scroll bg-white rounded-xl border bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden z-50">
+                  <div
+                    style={{ maxHeight: "340px", overflowY: "auto" }}
+                    className="absolute left-0 right-0 mt-1.5 max-h-80 overflow-y-auto mrl-scroll bg-white rounded-xl border bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden z-50">
                     <div className="px-3 py-1.5 bg-slate-50 sticky top-0 z-10 text-[11px] font-semibold text-slate-500 border-b border-slate-100">
                       Kết quả truy vấn trực tiếp từ PostgreSQL
                     </div>
