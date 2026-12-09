@@ -42,10 +42,10 @@ async def serve_frontend():
 
 @app.get("/api/v1/ingredients/search")
 async def search_ingredients(
-    q: str = Query("", description="Tu khoa tim kiem"),
-    limit: int = Query(300, ge=1, le=500),
+    q: Optional[str] = Query(default="", description="Tu khoa tim kiem"),
+    limit: int = Query(default=500, ge=1, le=1000),
 ):
-    term = q.strip()
+    term = (q or "").strip()
     async with pool.acquire() as conn:
         if not term:
             rows = await conn.fetch(
@@ -187,7 +187,6 @@ async def get_mrl_matrix(
             markets,
         )
 
-    # Nhom ban ghi theo commodity_id va market_code
     grouped = {}
     for r in records:
         cid = r["commodity_id"]
