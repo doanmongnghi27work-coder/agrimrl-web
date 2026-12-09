@@ -135,7 +135,7 @@ async def resolve_ingredient(conn: asyncpg.Connection, id_or_slug: str):
 async def search_ingredients(
     request: Request,
     q: str = Query(..., min_length=1),
-    limit: int = Query(15, ge=1, le=50)
+    limit: int = Query(100, ge=1, le=500)
 ):
     query_str = q.strip()
     sql = """
@@ -176,6 +176,8 @@ async def search_ingredients(
             chemical_group, pesticide_type, is_banned_in_vn, matched_alias
         FROM matched
         ORDER BY ingredient_id, score DESC
+        ) sub
+        ORDER BY standard_name_en ASC
         LIMIT $3;
     """
     async with request.app.state.pool.acquire() as conn:
