@@ -97,7 +97,6 @@ async def get_ingredient_matrix(
 
             cur.execute("""
                 SELECT
-                    mr.record_id,
                     mr.commodity_id,
                     mr.market_code,
                     mr.mrl_value,
@@ -124,7 +123,7 @@ async def get_ingredient_matrix(
             for r in records:
                 key = (r["commodity_id"], r["market_code"])
                 rec_map[key] = {
-                    "record_id": str(r["record_id"]),
+                    "record_id": f"{r['commodity_id']}_{r['market_code']}",
                     "current_mrl": float(r["mrl_value"]) if r["mrl_value"] is not None else None,
                     "unit": "mg/kg",
                     "is_lod": bool(r["is_lod"]),
