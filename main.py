@@ -1,18 +1,18 @@
 import os
-from typing import List, Optional
+from typing import Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-# Lay chuoi ket noi tu bien moi truong DATABASE_URL tren Render (hoac dan truc tiep DSN Neon)
+# Giu nguyen chuoi ket noi Neon PostgreSQL cua ban tai day:
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     "postgresql://neondb_owner:npg_ngheM5LT6WVS@ep-icy-grass-binj8ros-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
 )
 
-app = FastAPI(title="AgriMRL API", version="2.0.0")
+app = FastAPI(title="AgriMRL API", version="2.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,6 +32,21 @@ async def serve_frontend():
     return FileResponse("test_mrl_frontend.html")
 
 
+@app.get("/api/v1/commodities")
+async def list_commodities():
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
+                FROM commodities
+                ORDER BY name_vi ASC;
+            """)
+            return {"items": cur.fetchall()}
+    finally:
+        conn.close()
+
+
 @app.get("/api/v1/ingredients/search")
 async def search_ingredients(
     q: Optional[str] = Query(default="", description="Tu khoa tim kiem"),
@@ -43,7 +58,7 @@ async def search_ingredients(
             keyword = f"%{(q or '').strip()}%"
             cur.execute("""
                 SELECT
-                    ai.ingredient_id,
+                    ai.ingredient_id::text AS ingredient_id,
                     ai.slug,
                     ai.cas_number,
                     ai.standard_name_en,
@@ -80,7 +95,7 @@ async def get_ingredient_matrix(
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT ingredient_id, slug, cas_number, standard_name_en, is_banned_in_vn
+                SELECT ingredient_id::text AS ingredient_id, slug, cas_number, standard_name_en, is_banned_in_vn
                 FROM active_ingredients
                 WHERE slug = %s;
             """, (slug,))
@@ -89,15 +104,15 @@ async def get_ingredient_matrix(
                 raise HTTPException(status_code=404, detail="Khong tim thay hoat chat")
 
             cur.execute("""
-                SELECT commodity_id, codex_code, name_vi, name_en
+                SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
                 FROM commodities
-                ORDER BY commodity_id ASC;
+                ORDER BY name_vi ASC;
             """)
             commodities = cur.fetchall()
 
             cur.execute("""
                 SELECT
-                    mr.commodity_id,
+                    mr.commodity_id::text AS commodity_id,
                     mr.market_code,
                     mr.mrl_value,
                     mr.is_lod,
@@ -113,7 +128,7 @@ async def get_ingredient_matrix(
                 FROM mrl_records mr
                 LEFT JOIN regulatory_documents rd
                     ON mr.established_by_doc_id = rd.document_id
-                WHERE mr.ingredient_id = %s
+                WHERE mr.ingredient_id::text = %s
                   AND mr.status = 'active'
                   AND mr.market_code = ANY(%s);
             """, (ing["ingredient_id"], market_list))
@@ -157,6 +172,104 @@ async def get_ingredient_matrix(
                 "ingredient": ing,
                 "selected_markets": market_list,
                 "matrix": matrix_rows,
+            }
+    finally:
+        conn.close()
+
+
+@app.get("/api/v1/commodities/{commodity_id}/matrix")
+async def get_commodity_matrix(
+    commodity_id: str,
+    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
+    q: Optional[str] = Query(default="", description="Loc nhanh ten hoat chat"),
+    only_banned_vn: bool = Query(default=False, description="Chi hien hoat chat cam tai VN"),
+):
+    market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
+    if not market_list:
+        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
+                FROM commodities
+                WHERE commodity_id::text = %s;
+            """, (commodity_id,))
+            comm = cur.fetchone()
+            if not comm:
+                raise HTTPException(status_code=404, detail="Khong tim thay nong san")
+
+            keyword = f"%{(q or '').strip()}%"
+            cur.execute("""
+                SELECT
+                    ai.ingredient_id::text AS ingredient_id,
+                    ai.slug,
+                    ai.cas_number,
+                    ai.standard_name_en,
+                    ai.is_banned_in_vn,
+                    mr.market_code,
+                    mr.mrl_value,
+                    mr.is_lod,
+                    mr.is_default_mrl,
+                    mr.market_residue_definition,
+                    mr.footnotes,
+                    mr.valid_from,
+                    rd.document_number,
+                    rd.title AS document_title,
+                    rd.effective_date,
+                    rd.source_url,
+                    rd.ai_summary_vi
+                FROM mrl_records mr
+                JOIN active_ingredients ai
+                    ON mr.ingredient_id = ai.ingredient_id
+                LEFT JOIN regulatory_documents rd
+                    ON mr.established_by_doc_id = rd.document_id
+                WHERE mr.commodity_id::text = %s
+                  AND mr.status = 'active'
+                  AND mr.market_code = ANY(%s)
+                  AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
+                  AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
+                ORDER BY ai.standard_name_en ASC;
+            """, (commodity_id, market_list, keyword, keyword, keyword, only_banned_vn))
+            records = cur.fetchall()
+
+            ing_map = {}
+            for r in records:
+                ing_id = r["ingredient_id"]
+                if ing_id not in ing_map:
+                    ing_map[ing_id] = {
+                        "ingredient_id": ing_id,
+                        "slug": r["slug"],
+                        "cas_number": r["cas_number"],
+                        "standard_name_en": r["standard_name_en"],
+                        "is_banned_in_vn": bool(r["is_banned_in_vn"]),
+                        "markets": {m: None for m in market_list},
+                    }
+                ing_map[ing_id]["markets"][r["market_code"]] = {
+                    "record_id": f"{ing_id}_{r['market_code']}",
+                    "current_mrl": float(r["mrl_value"]) if r["mrl_value"] is not None else None,
+                    "unit": "mg/kg",
+                    "is_lod": bool(r["is_lod"]),
+                    "is_default_mrl": bool(r["is_default_mrl"]),
+                    "residue_definition": r["market_residue_definition"],
+                    "footnotes": r["footnotes"],
+                    "valid_from": str(r["valid_from"]) if r["valid_from"] else None,
+                    "document": {
+                        "number": r["document_number"],
+                        "title": r["document_title"],
+                        "effective_date": str(r["effective_date"]) if r["effective_date"] else None,
+                        "source_url": r["source_url"],
+                        "summary_vi": r["ai_summary_vi"],
+                    }
+                }
+
+            rows = list(ing_map.values())
+            return {
+                "commodity": comm,
+                "selected_markets": market_list,
+                "total_ingredients": len(rows),
+                "rows": rows,
             }
     finally:
         conn.close()

@@ -27,37 +27,67 @@
     ];
 
     function App() {
+      // Che do xem: "ingredient" (theo hoat chat) | "commodity" (theo trai cay / nong san)
+      const [viewMode, setViewMode] = useState("ingredient");
+      const [selectedMarkets, setSelectedMarkets] = useState(["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]);
+      const [activeCell, setActiveCell] = useState(null);
+
+      // State cho nhanh 1: Theo Hoat chat
       const [allIngredients, setAllIngredients] = useState([]);
       const [filteredIngredients, setFilteredIngredients] = useState([]);
       const [searchQuery, setSearchQuery] = useState("");
       const [dropdownOpen, setDropdownOpen] = useState(false);
       const [selectedSlug, setSelectedSlug] = useState("");
-      const [selectedMarkets, setSelectedMarkets] = useState(["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]);
       const [matrixData, setMatrixData] = useState(null);
       const [loadingMatrix, setLoadingMatrix] = useState(false);
-      const [activeCell, setActiveCell] = useState(null);
       const searchBoxRef = useRef(null);
 
+      // State cho nhanh 2: Theo Nong san (Trai cay)
+      const [commodities, setCommodities] = useState([]);
+      const [selectedCommodityId, setSelectedCommodityId] = useState("");
+      const [commSearchText, setCommSearchText] = useState("");
+      const [commDropdownOpen, setCommDropdownOpen] = useState(false);
+      const [ingFilterInComm, setIngFilterInComm] = useState("");
+      const [onlyBannedInComm, setOnlyBannedInComm] = useState(false);
+      const [commMatrixData, setCommMatrixData] = useState(null);
+      const [loadingCommMatrix, setLoadingCommMatrix] = useState(false);
+      const commBoxRef = useRef(null);
+
+      // Tai san danh sach hoat chat va danh sach nong san
       useEffect(() => {
-        async function preloadIngredients() {
+        async function initData() {
           try {
-            const res = await fetch(`${API_BASE}/ingredients/search?q=&limit=1500`);
-            const data = await res.json();
-            const items = data.items || [];
-            setAllIngredients(items);
-            setFilteredIngredients(items);
-            if (items.length > 0) {
-              const defaultItem = items.find(i => i.standard_name_en.toLowerCase() === "azoxystrobin") || items[0];
-              setSelectedSlug(defaultItem.slug);
-              setSearchQuery(defaultItem.standard_name_en);
+            const [ingRes, commRes] = await Promise.all([
+              fetch(`${API_BASE}/ingredients/search?q=&limit=1500`),
+              fetch(`${API_BASE}/commodities`)
+            ]);
+            const ingJson = await ingRes.json();
+            const commJson = await commRes.json();
+
+            const ingItems = ingJson.items || [];
+            setAllIngredients(ingItems);
+            setFilteredIngredients(ingItems);
+            if (ingItems.length > 0) {
+              const defIng = ingItems.find(i => i.standard_name_en.toLowerCase() === "azoxystrobin") || ingItems[0];
+              setSelectedSlug(defIng.slug);
+              setSearchQuery(defIng.standard_name_en);
+            }
+
+            const commItems = commJson.items || [];
+            setCommodities(commItems);
+            if (commItems.length > 0) {
+              const defComm = commItems.find(c => c.name_en.toLowerCase() === "mango") || commItems[0];
+              setSelectedCommodityId(defComm.commodity_id);
+              setCommSearchText(`${defComm.name_vi} (${defComm.name_en})`);
             }
           } catch (err) {
-            console.error("Loi tai danh sach hoat chat:", err);
+            console.error("Loi khoi tao du lieu:", err);
           }
         }
-        preloadIngredients();
+        initData();
       }, []);
 
+      // Loc danh sach hoat chat o nhanh 1
       useEffect(() => {
         const timer = setTimeout(async () => {
           const q = searchQuery.trim();
@@ -80,6 +110,7 @@
         return () => clearTimeout(timer);
       }, [searchQuery, allIngredients]);
 
+      // Tai ma tran cho nhanh 1 (Hoat chat -> 8 nong san)
       useEffect(() => {
         if (!selectedSlug) return;
         async function loadMatrix() {
@@ -90,7 +121,7 @@
             const data = await res.json();
             setMatrixData(data);
           } catch (err) {
-            console.error("Loi tai bang MRL:", err);
+            console.error("Loi tai bang MRL hoat chat:", err);
           } finally {
             setLoadingMatrix(false);
           }
@@ -98,10 +129,36 @@
         loadMatrix();
       }, [selectedSlug, selectedMarkets]);
 
+      // Tai ma tran cho nhanh 2 (Trai cay -> Tat ca hoat chat)
+      useEffect(() => {
+        if (!selectedCommodityId) return;
+        const timer = setTimeout(async () => {
+          setLoadingCommMatrix(true);
+          try {
+            const params = new URLSearchParams({
+              markets: selectedMarkets.join(","),
+              q: ingFilterInComm.trim(),
+              only_banned_vn: onlyBannedInComm ? "true" : "false",
+            });
+            const res = await fetch(`${API_BASE}/commodities/${selectedCommodityId}/matrix?${params.toString()}`);
+            const data = await res.json();
+            setCommMatrixData(data);
+          } catch (err) {
+            console.error("Loi tai bang MRL nong san:", err);
+          } finally {
+            setLoadingCommMatrix(false);
+          }
+        }, 180);
+        return () => clearTimeout(timer);
+      }, [selectedCommodityId, selectedMarkets, ingFilterInComm, onlyBannedInComm]);
+
       useEffect(() => {
         function handleClickOutside(e) {
           if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
             setDropdownOpen(false);
+          }
+          if (commBoxRef.current && !commBoxRef.current.contains(e.target)) {
+            setCommDropdownOpen(false);
           }
         }
         document.addEventListener("mousedown", handleClickOutside);
@@ -117,18 +174,70 @@
         });
       };
 
-      const handleSelectIngredient = (item) => {
-        setSelectedSlug(item.slug);
-        setSearchQuery(item.standard_name_en);
-        setDropdownOpen(false);
-        setActiveCell(null);
+      const filteredCommodities = commodities.filter(c => {
+        const kw = commSearchText.trim().toLowerCase();
+        if (!kw) return true;
+        return (
+          c.name_vi.toLowerCase().includes(kw) ||
+          c.name_en.toLowerCase().includes(kw) ||
+          (c.codex_code && c.codex_code.toLowerCase().includes(kw))
+        );
+      });
+
+      const renderMrlCell = (c, rowLabel, colLabel, ingredientName) => {
+        if (!c) {
+          return (
+            <td key={colLabel} className="py-3 px-4 text-xs text-slate-400 italic">
+              — Ngoài danh mục
+            </td>
+          );
+        }
+        const isChuaXD = c.current_mrl === null || (c.footnotes && c.footnotes.startsWith("Chưa XĐ"));
+        return (
+          <td key={colLabel} className="py-2.5 px-3">
+            <button
+              onClick={() =>
+                setActiveCell({
+                  commodity: rowLabel,
+                  market: colLabel,
+                  ingredient: ingredientName,
+                  ...c,
+                })
+              }
+              className="w-full text-left p-2 rounded-lg border border-transparent hover:border-emerald-300 hover:bg-emerald-50/60 transition group"
+            >
+              {isChuaXD ? (
+                <div>
+                  <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-xs">
+                    Chưa XĐ
+                  </span>
+                  <div className="text-[10px] text-slate-500 mt-0.5">TT 75/2025</div>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-baseline gap-1">
+                    <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700">
+                      {`${c.current_mrl}${c.is_lod ? "*" : ""}`}
+                    </span>
+                    <span className="text-[10px] text-slate-500">{c.unit}</span>
+                  </div>
+                  {c.is_default_mrl && (
+                    <span className="inline-block mt-0.5 px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded text-[10px] font-medium">
+                      Mặc định 0.01
+                    </span>
+                  )}
+                </div>
+              )}
+            </button>
+          </td>
+        );
       };
 
       return (
         <div className="min-h-screen flex flex-col">
           {/* Header */}
           <header className="bg-emerald-900 text-white shadow-md">
-            <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="bg-emerald-500 text-emerald-950 font-extrabold px-2 py-0.5 rounded text-xs tracking-wider">QA / MRL</span>
@@ -138,126 +247,297 @@
                   Đối chiếu 8 nông sản chủ lực trên 7 thị trường (VN 75/2025/TT-BNNMT, EU, US EPA, KR MFDS, JP JFCRF, CN GB 2763, Codex)
                 </p>
               </div>
-              <div className="text-xs text-emerald-200 bg-emerald-950/60 px-3 py-1.5 rounded-lg border border-emerald-700/60">
-                Tổng danh mục: <span className="font-bold text-white">{allIngredients.length}</span> hoạt chất
+
+              {/* Chuyen nhanh tra cuu */}
+              <div className="flex bg-emerald-950/80 p-1 rounded-xl border border-emerald-700/70 self-start sm:self-auto">
+                <button
+                  onClick={() => { setViewMode("ingredient"); setActiveCell(null); }}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                    viewMode === "ingredient"
+                      ? "bg-emerald-500 text-emerald-950 shadow-sm"
+                      : "text-emerald-200 hover:text-white"
+                  }`}
+                >
+                  🧪 Theo Hoạt chất ({allIngredients.length})
+                </button>
+                <button
+                  onClick={() => { setViewMode("commodity"); setActiveCell(null); }}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                    viewMode === "commodity"
+                      ? "bg-emerald-500 text-emerald-950 shadow-sm"
+                      : "text-emerald-200 hover:text-white"
+                  }`}
+                >
+                  🥭 Theo Nông sản ({commodities.length})
+                </button>
               </div>
             </div>
           </header>
 
-          {/* Thanh tim kiem va Bo loc thi truong */}
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-5">
+            {/* Bo loc chung: Thi truong & O tim kiem theo nhanh */}
             <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-4">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-                {/* O tim kiem */}
-                <div className="lg:col-span-5 relative" ref={searchBoxRef}>
-                  <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
-                    Chọn hoặc tìm hoạt chất ({filteredIngredients.length} kết quả)
-                  </label>
-                  <div className="relative flex items-center">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onFocus={() => setDropdownOpen(true)}
-                      onChange={(e) => {
-                        setSearchQuery(e.target.value);
-                        setDropdownOpen(true);
-                      }}
-                      placeholder="Nhập tên hoạt chất (VD: Azoxystrobin, Carbendazim...)"
-                      className="w-full pl-3.5 pr-16 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-medium"
-                    />
-                    {searchQuery && (
-                      <button
-                        onClick={() => {
-                          setSearchQuery("");
+              {viewMode === "ingredient" ? (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                  {/* Tim theo Hoat chat */}
+                  <div className="lg:col-span-5 relative" ref={searchBoxRef}>
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Chọn hoặc tìm hoạt chất ({filteredIngredients.length} kết quả)
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onFocus={() => setDropdownOpen(true)}
+                        onChange={(e) => {
+                          setSearchQuery(e.target.value);
                           setDropdownOpen(true);
                         }}
-                        className="absolute right-8 text-slate-400 hover:text-slate-600 text-xs px-1.5 py-0.5"
-                        title="Xóa từ khóa"
+                        placeholder="Nhập tên hoạt chất (VD: Azoxystrobin, Carbendazim...)"
+                        className="w-full pl-3.5 pr-16 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-medium"
+                      />
+                      {searchQuery && (
+                        <button
+                          onClick={() => { setSearchQuery(""); setDropdownOpen(true); }}
+                          className="absolute right-8 text-slate-400 hover:text-slate-600 text-xs px-1.5 py-0.5"
+                        >
+                          ✕
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setDropdownOpen(!dropdownOpen)}
+                        className="absolute right-2.5 text-slate-500 text-xs"
                       >
-                        ✕
+                        ▼
                       </button>
+                    </div>
+
+                    {dropdownOpen && (
+                      <div className="absolute z-30 mt-1.5 w-full bg-white border border-slate-200 rounded-xl shadow-xl max-h-80 overflow-y-auto divide-y divide-slate-100">
+                        <div className="px-3 py-1.5 bg-slate-100 text-[11px] font-semibold text-slate-500 sticky top-0 flex justify-between">
+                          <span>DANH SÁCH HOẠT CHẤT (A–Z)</span>
+                          <span>{filteredIngredients.length} chất</span>
+                        </div>
+                        {filteredIngredients.length === 0 ? (
+                          <div className="p-4 text-sm text-slate-500 text-center">Không tìm thấy hoạt chất phù hợp.</div>
+                        ) : (
+                          filteredIngredients.map((item) => (
+                            <button
+                              key={item.ingredient_id}
+                              onClick={() => {
+                                setSelectedSlug(item.slug);
+                                setSearchQuery(item.standard_name_en);
+                                setDropdownOpen(false);
+                                setActiveCell(null);
+                              }}
+                              className={`w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-start justify-between gap-2 ${
+                                item.slug === selectedSlug ? "bg-emerald-50/80" : ""
+                              }`}
+                            >
+                              <div>
+                                <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
+                                  <span>{item.standard_name_en}</span>
+                                  {item.is_banned_in_vn && (
+                                    <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] font-bold rounded">
+                                      CẤM VN
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {(item.markets || []).map(m => (
+                                    <span key={m} className="px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded text-[10px] font-medium">
+                                      {m}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                              {item.cas_number && (
+                                <span className="text-[11px] text-slate-400 font-mono shrink-0">{item.cas_number}</span>
+                              )}
+                            </button>
+                          ))
+                        )}
+                      </div>
                     )}
-                    <button
-                      onClick={() => setDropdownOpen(!dropdownOpen)}
-                      className="absolute right-2.5 text-slate-500 text-xs"
-                    >
-                      ▼
-                    </button>
                   </div>
 
-                  {/* Danh sach tha xuong */}
-                  {dropdownOpen && (
-                    <div className="absolute z-30 mt-1.5 w-full bg-white border border-slate-200 rounded-xl shadow-xl max-h-80 overflow-y-auto divide-y divide-slate-100">
-                      <div className="px-3 py-1.5 bg-slate-100 text-[11px] font-semibold text-slate-500 sticky top-0 flex justify-between">
-                        <span>DANH SÁCH HOẠT CHẤT (A–Z)</span>
-                        <span>{filteredIngredients.length} chất</span>
-                      </div>
-                      {filteredIngredients.length === 0 ? (
-                        <div className="p-4 text-sm text-slate-500 text-center">Không tìm thấy hoạt chất phù hợp.</div>
-                      ) : (
-                        filteredIngredients.map((item) => (
+                  {/* Nut chon thi truong */}
+                  <div className="lg:col-span-7">
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Thị trường hiển thị
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {AVAILABLE_MARKETS.map((m) => {
+                        const active = selectedMarkets.includes(m.code);
+                        return (
                           <button
-                            key={item.ingredient_id}
-                            onClick={() => handleSelectIngredient(item)}
-                            className={`w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-start justify-between gap-2 ${
-                              item.slug === selectedSlug ? "bg-emerald-50/80" : ""
+                            key={m.code}
+                            onClick={() => toggleMarket(m.code)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                              active
+                                ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
+                                : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
                             }`}
                           >
-                            <div>
-                              <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
-                                <span>{item.standard_name_en}</span>
-                                {item.is_banned_in_vn && (
-                                  <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] font-bold rounded">
-                                    CẤM VN
+                            {active ? "✓ " : "+ "}{m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Thanh dieu khien cho nhanh 2: Theo Nong san */
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                    {/* O search / chon trai cay */}
+                    <div className="lg:col-span-5 relative" ref={commBoxRef}>
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Chọn hoặc tìm loại trái cây / nông sản
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          type="text"
+                          value={commSearchText}
+                          onFocus={() => setCommDropdownOpen(true)}
+                          onChange={(e) => {
+                            setCommSearchText(e.target.value);
+                            setCommDropdownOpen(true);
+                          }}
+                          placeholder="Gõ tên trái cây (Xoài, Thanh long, Chanh dây...)"
+                          className="w-full pl-3.5 pr-16 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-semibold"
+                        />
+                        {commSearchText && (
+                          <button
+                            onClick={() => { setCommSearchText(""); setCommDropdownOpen(true); }}
+                            className="absolute right-8 text-slate-400 hover:text-slate-600 text-xs px-1.5 py-0.5"
+                          >
+                            ✕
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setCommDropdownOpen(!commDropdownOpen)}
+                          className="absolute right-2.5 text-slate-500 text-xs"
+                        >
+                          ▼
+                        </button>
+                      </div>
+
+                      {commDropdownOpen && (
+                        <div className="absolute z-30 mt-1.5 w-full bg-white border border-slate-200 rounded-xl shadow-xl max-h-72 overflow-y-auto divide-y divide-slate-100">
+                          {filteredCommodities.length === 0 ? (
+                            <div className="p-3 text-sm text-slate-500 text-center">Không tìm thấy nông sản.</div>
+                          ) : (
+                            filteredCommodities.map((c) => (
+                              <button
+                                key={c.commodity_id}
+                                onClick={() => {
+                                  setSelectedCommodityId(c.commodity_id);
+                                  setCommSearchText(`${c.name_vi} (${c.name_en})`);
+                                  setCommDropdownOpen(false);
+                                  setActiveCell(null);
+                                }}
+                                className={`w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-center justify-between ${
+                                  c.commodity_id === selectedCommodityId ? "bg-emerald-50/90 font-bold" : ""
+                                }`}
+                              >
+                                <div>
+                                  <div className="text-sm font-semibold text-slate-900">{c.name_vi}</div>
+                                  <div className="text-xs text-slate-500">{c.name_en}</div>
+                                </div>
+                                {c.codex_code && (
+                                  <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-[11px] font-mono">
+                                    {c.codex_code}
                                   </span>
                                 )}
-                              </div>
-                              <div className="flex flex-wrap gap-1 mt-1">
-                                {(item.markets || []).map(m => (
-                                  <span key={m} className="px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded text-[10px] font-medium">
-                                    {m}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                            {item.cas_number && (
-                              <span className="text-[11px] text-slate-400 font-mono shrink-0">{item.cas_number}</span>
-                            )}
-                          </button>
-                        ))
+                              </button>
+                            ))
+                          )}
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
 
-                {/* Bo loc thi truong */}
-                <div className="lg:col-span-7">
-                  <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
-                    Thị trường hiển thị
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {AVAILABLE_MARKETS.map((m) => {
-                      const active = selectedMarkets.includes(m.code);
+                    {/* O loc nhanh hoat chat trong trai cay do */}
+                    <div className="lg:col-span-4">
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Lọc nhanh hoạt chất trong bảng
+                      </label>
+                      <input
+                        type="text"
+                        value={ingFilterInComm}
+                        onChange={(e) => setIngFilterInComm(e.target.value)}
+                        placeholder="Lọc tên hoạt chất hoặc mã CAS..."
+                        className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
+                      />
+                    </div>
+
+                    {/* Checkbox loc chat cam VN */}
+                    <div className="lg:col-span-3 flex items-center h-[42px]">
+                      <label className="flex items-center gap-2 cursor-pointer select-none bg-rose-50/80 border border-rose-200 px-3 py-2 rounded-lg w-full">
+                        <input
+                          type="checkbox"
+                          checked={onlyBannedInComm}
+                          onChange={(e) => setOnlyBannedInComm(e.target.checked)}
+                          className="rounded text-rose-600 focus:ring-rose-500"
+                        />
+                        <span className="text-xs font-bold text-rose-800">Chỉ hiện chất CẤM VN</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Chon nhanh 8 loai trai cay dang the (pills) + chon thi truong */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Chọn nhanh:</span>
+                    {commodities.map((c) => {
+                      const isSel = c.commodity_id === selectedCommodityId;
                       return (
                         <button
-                          key={m.code}
-                          onClick={() => toggleMarket(m.code)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                            active
-                              ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
-                              : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                          key={c.commodity_id}
+                          onClick={() => {
+                            setSelectedCommodityId(c.commodity_id);
+                            setCommSearchText(`${c.name_vi} (${c.name_en})`);
+                            setActiveCell(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-xs font-semibold transition ${
+                            isSel
+                              ? "bg-amber-500 text-slate-950 shadow-xs"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                           }`}
                         >
-                          {active ? "✓ " : "+ "}{m.label}
+                          {c.name_vi}
                         </button>
                       );
                     })}
                   </div>
-                </div>
-              </div>
 
-              {/* Canh bao hoat chat cam tai Viet Nam */}
-              {matrixData?.ingredient?.is_banned_in_vn && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Thị trường hiển thị
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {AVAILABLE_MARKETS.map((m) => {
+                        const active = selectedMarkets.includes(m.code);
+                        return (
+                          <button
+                            key={m.code}
+                            onClick={() => toggleMarket(m.code)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                              active
+                                ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
+                                : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                            }`}
+                          >
+                            {active ? "✓ " : "+ "}{m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Canh bao hoat chat cam tai Viet Nam (khi o nhanh 1) */}
+              {viewMode === "ingredient" && matrixData?.ingredient?.is_banned_in_vn && (
                 <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 flex items-start gap-3">
                   <span className="bg-rose-600 text-white text-xs font-bold px-2 py-0.5 rounded shrink-0 mt-0.5">
                     CẢNH BÁO PHÁP LÝ VN
@@ -271,10 +551,10 @@
               )}
             </div>
 
-            {/* Ma tran MRL */}
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-                <div>
+            {/* Bang ket qua */}
+            {viewMode === "ingredient" ? (
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
                   <h2 className="font-bold text-base text-slate-900">
                     {matrixData?.ingredient?.standard_name_en || "Đang tải dữ liệu..."}
                   </h2>
@@ -282,98 +562,139 @@
                     Đơn vị: <span className="font-semibold">mg/kg (ppm)</span> · Dấu <span className="font-semibold">*</span>: Ngưỡng định lượng (LOD) · Bấm vào từng ô để xem quy định gốc
                   </p>
                 </div>
-              </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
-                      <th className="py-3 px-4 sticky left-0 bg-slate-100 z-10 min-w-[170px]">Nông sản (8 mặt hàng)</th>
-                      {selectedMarkets.map((mCode) => {
-                        const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
-                        return (
-                          <th key={mCode} className="py-3 px-4 min-w-[130px]">
-                            {info ? info.label : mCode}
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 text-sm">
-                    {loadingMatrix ? (
-                      <tr>
-                        <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
-                          Đang đồng bộ ma trận MRL...
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
+                        <th className="py-3 px-4 sticky left-0 bg-slate-100 z-10 min-w-[170px]">Nông sản (8 mặt hàng)</th>
+                        {selectedMarkets.map((mCode) => {
+                          const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
+                          return (
+                            <th key={mCode} className="py-3 px-4 min-w-[130px]">
+                              {info ? info.label : mCode}
+                            </th>
+                          );
+                        })}
                       </tr>
-                    ) : (
-                      (matrixData?.matrix || []).map((row) => (
-                        <tr key={row.commodity_id} className="hover:bg-slate-50/80 transition">
-                          <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
-                            <div className="font-bold text-slate-900">{row.name_vi}</div>
-                            <div className="text-[11px] text-slate-500">
-                              {row.name_en} {row.codex_code ? `· ${row.codex_code}` : ""}
-                            </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {loadingMatrix ? (
+                        <tr>
+                          <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
+                            Đang đồng bộ ma trận MRL...
                           </td>
-                          {selectedMarkets.map((mCode) => {
-                            const c = row.markets[mCode];
-                            if (!c) {
-                              return (
-                                <td key={mCode} className="py-3 px-4 text-xs text-slate-400 italic">
-                                  — Ngoài danh mục
-                                </td>
-                              );
-                            }
-                            const isChuaXD = c.current_mrl === null || (c.footnotes && c.footnotes.startsWith("Chưa XĐ"));
-                            return (
-                              <td key={mCode} className="py-2.5 px-3">
-                                <button
-                                  onClick={() =>
-                                    setActiveCell({
-                                      commodity: `${row.name_vi} (${row.name_en})`,
-                                      market: mCode,
-                                      ingredient: matrixData.ingredient.standard_name_en,
-                                      ...c,
-                                    })
-                                  }
-                                  className="w-full text-left p-2 rounded-lg border border-transparent hover:border-emerald-300 hover:bg-emerald-50/60 transition group"
-                                >
-                                  {isChuaXD ? (
-                                    <div>
-                                      <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-xs">
-                                        Chưa XĐ
-                                      </span>
-                                      <div className="text-[10px] text-slate-500 mt-0.5">TT 75/2025</div>
-                                    </div>
-                                  ) : (
-                                    <div>
-                                      <div className="flex items-baseline gap-1">
-                                        <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700">
-                                          {`${c.current_mrl}${c.is_lod ? "*" : ""}`}
-                                        </span>
-                                        <span className="text-[10px] text-slate-500">{c.unit}</span>
-                                      </div>
-                                      {c.is_default_mrl && (
-                                        <span className="inline-block mt-0.5 px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded text-[10px] font-medium">
-                                          Mặc định 0.01
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                </button>
-                              </td>
-                            );
-                          })}
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        (matrixData?.matrix || []).map((row) => (
+                          <tr key={row.commodity_id} className="hover:bg-slate-50/80 transition">
+                            <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
+                              <div className="font-bold text-slate-900">{row.name_vi}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {row.name_en} {row.codex_code ? `· ${row.codex_code}` : ""}
+                              </div>
+                            </td>
+                            {selectedMarkets.map((mCode) =>
+                              renderMrlCell(
+                                row.markets[mCode],
+                                `${row.name_vi} (${row.name_en})`,
+                                mCode,
+                                matrixData.ingredient.standard_name_en
+                              )
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            ) : (
+              /* Bang ket qua nhanh 2: Theo Nong san */
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-bold text-base text-slate-900">
+                      {commMatrixData?.commodity
+                        ? `${commMatrixData.commodity.name_vi} (${commMatrixData.commodity.name_en})`
+                        : "Đang tải nông sản..."}
+                      {commMatrixData?.commodity?.codex_code && (
+                        <span className="ml-2 px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-xs font-mono">
+                          {commMatrixData.commodity.codex_code}
+                        </span>
+                      )}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Hiển thị <span className="font-bold text-emerald-700">{commMatrixData?.total_ingredients ?? 0}</span> hoạt chất đang được các thị trường đã chọn quản lý · Bấm vào từng ô để xem quy định gốc
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto max-h-[680px] overflow-y-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 z-20">
+                      <tr className="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
+                        <th className="py-3 px-4 sticky left-0 bg-slate-100 z-30 min-w-[210px]">
+                          Hoạt chất ({commMatrixData?.total_ingredients ?? 0})
+                        </th>
+                        {selectedMarkets.map((mCode) => {
+                          const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
+                          return (
+                            <th key={mCode} className="py-3 px-4 min-w-[130px] bg-slate-100">
+                              {info ? info.label : mCode}
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {loadingCommMatrix ? (
+                        <tr>
+                          <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
+                            Đang tải danh sách hoạt chất cho nông sản...
+                          </td>
+                        </tr>
+                      ) : (commMatrixData?.rows || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
+                            Không có hoạt chất nào khớp với bộ lọc hiện tại.
+                          </td>
+                        </tr>
+                      ) : (
+                        (commMatrixData?.rows || []).map((row) => (
+                          <tr key={row.ingredient_id} className="hover:bg-slate-50/80 transition">
+                            <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
+                              <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                <span>{row.standard_name_en}</span>
+                                {row.is_banned_in_vn && (
+                                  <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] font-bold rounded">
+                                    CẤM VN
+                                  </span>
+                                )}
+                              </div>
+                              {row.cas_number && (
+                                <div className="text-[11px] text-slate-400 font-mono mt-0.5">{row.cas_number}</div>
+                              )}
+                            </td>
+                            {selectedMarkets.map((mCode) =>
+                              renderMrlCell(
+                                row.markets[mCode],
+                                `${commMatrixData.commodity.name_vi} (${commMatrixData.commodity.name_en})`,
+                                mCode,
+                                row.standard_name_en
+                              )
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </main>
 
-          {/* Ngăn kéo xem chi tiết pháp lý */}
+          {/* Ngan keo xem chi tiet phap ly */}
           {activeCell && (
             <div className="fixed inset-0 bg-slate-900/40 z-40 flex justify-end" onClick={() => setActiveCell(null)}>
               <div
