@@ -13,7 +13,7 @@
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState, useEffect, useRef } = React;
+    const { useState, useEffect, useRef, useMemo } = React;
     const API_BASE = "/api/v1";
 
     const AVAILABLE_MARKETS = [
@@ -31,7 +31,7 @@
       const [selectedMarkets, setSelectedMarkets] = useState(["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]);
       const [activeCell, setActiveCell] = useState(null);
 
-      // State cho nhanh 1: Theo Hoat chat
+      // Nhanh 1: Theo Hoat chat
       const [allIngredients, setAllIngredients] = useState([]);
       const [filteredIngredients, setFilteredIngredients] = useState([]);
       const [searchQuery, setSearchQuery] = useState("");
@@ -41,7 +41,7 @@
       const [loadingMatrix, setLoadingMatrix] = useState(false);
       const searchBoxRef = useRef(null);
 
-      // State cho nhanh 2: Theo Nong san (Trai cay)
+      // Nhanh 2: Theo Nong san (Trai cay)
       const [commodities, setCommodities] = useState([]);
       const [selectedCommodityId, setSelectedCommodityId] = useState("");
       const [commSearchText, setCommSearchText] = useState("");
@@ -52,8 +52,8 @@
       const [loadingCommMatrix, setLoadingCommMatrix] = useState(false);
       const commBoxRef = useRef(null);
 
-      // State cho cot Van ban phap ly & Sap ban hanh
-      const [docsData, setDocsData] = useState({ upcoming: [], active: [] });
+      // Van ban phap ly tu API (bao gom ca van ban sap ban hanh)
+      const [apiDocs, setApiDocs] = useState({ upcoming: [], active: [] });
       const [loadingDocs, setLoadingDocs] = useState(false);
 
       useEffect(() => {
@@ -89,27 +89,27 @@
         initData();
       }, []);
 
-      // Tai danh sach van ban lien quan & van ban sap ban hanh
+      // Goi API /api/v1/documents (neu backend da cap nhat)
       useEffect(() => {
         async function loadDocuments() {
           setLoadingDocs(true);
           try {
-            const params = new URLSearchParams({
-              markets: selectedMarkets.join(","),
-            });
+            const params = new URLSearchParams({ markets: selectedMarkets.join(",") });
             if (viewMode === "ingredient" && selectedSlug) {
               params.set("ingredient_slug", selectedSlug);
             } else if (viewMode === "commodity" && selectedCommodityId) {
               params.set("commodity_id", selectedCommodityId);
             }
             const res = await fetch(`${API_BASE}/documents?${params.toString()}`);
-            const data = await res.json();
-            setDocsData({
-              upcoming: data.upcoming || [],
-              active: data.active || [],
-            });
+            if (res.ok) {
+              const data = await res.json();
+              setApiDocs({
+                upcoming: data.upcoming || [],
+                active: data.active || [],
+              });
+            }
           } catch (err) {
-            console.error("Loi tai van ban phap ly:", err);
+            console.warn("Dang dung danh sach van ban trich xuat truc tiep tu ma tran.");
           } finally {
             setLoadingDocs(false);
           }
@@ -117,7 +117,7 @@
         loadDocuments();
       }, [viewMode, selectedSlug, selectedCommodityId, selectedMarkets]);
 
-      // Loc danh sach hoat chat o nhanh 1
+      // Loc danh sach hoat chat nhanh 1
       useEffect(() => {
         const timer = setTimeout(async () => {
           const q = searchQuery.trim();
@@ -140,7 +140,7 @@
         return () => clearTimeout(timer);
       }, [searchQuery, allIngredients]);
 
-      // Tai ma tran cho nhanh 1
+      // Tai ma tran nhanh 1
       useEffect(() => {
         if (!selectedSlug) return;
         async function loadMatrix() {
@@ -159,7 +159,7 @@
         loadMatrix();
       }, [selectedSlug, selectedMarkets]);
 
-      // Tai ma tran cho nhanh 2
+      // Tai ma tran nhanh 2
       useEffect(() => {
         if (!selectedCommodityId) return;
         const timer = setTimeout(async () => {
@@ -195,6 +195,45 @@
         return () => document.removeEventListener("mousedown", handleClickOutside);
       }, []);
 
+      // Tu dong tong hop toan bo van ban phap ly cua cac thi truong tu du lieu dang hien thi + API
+      const consolidatedActiveDocs = useMemo(() => {
+        const docMap = new Map();
+
+        // 1. Lay tu API /documents neu co
+        (apiDocs.active || []).forEach((d) => {
+          const key = `${d.market_code}__${d.document_number}`;
+          if (!docMap.has(key)) {
+            docMap.set(key, d);
+          }
+        });
+
+        // 2. Trich xuat them tu tung o trong ma tran dang xem (dam bao luon hien du 7 thi truong)
+        const sourceRows = viewMode === "ingredient" ? (matrixData?.matrix || []) : (commMatrixData?.rows || []);
+        sourceRows.forEach((row) => {
+          selectedMarkets.forEach((mCode) => {
+            const cell = row.markets?.[mCode];
+            if (cell?.document?.number) {
+              const key = `${mCode}__${cell.document.number}`;
+              if (!docMap.has(key)) {
+                docMap.set(key, {
+                  document_id: key,
+                  market_code: mCode,
+                  document_number: cell.document.number,
+                  title: cell.document.title || "",
+                  effective_date: cell.document.effective_date || null,
+                  source_url: cell.document.source_url || null,
+                  ai_summary_vi: cell.document.summary_vi || null,
+                });
+              }
+            }
+          });
+        });
+
+        return Array.from(docMap.values()).sort((a, b) =>
+          selectedMarkets.indexOf(a.market_code) - selectedMarkets.indexOf(b.market_code)
+        );
+      }, [apiDocs.active, matrixData, commMatrixData, viewMode, selectedMarkets]);
+
       const toggleMarket = (code) => {
         setSelectedMarkets(prev => {
           if (prev.includes(code)) {
@@ -217,14 +256,14 @@
       const renderMrlCell = (c, rowLabel, colLabel, ingredientName) => {
         if (!c) {
           return (
-            <td key={colLabel} className="py-3 px-4 text-xs text-slate-400 italic">
-              — Ngoài danh mục
+            <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-400 italic">
+              — Ngoài DM
             </td>
           );
         }
         const isChuaXD = c.current_mrl === null || (c.footnotes && c.footnotes.startsWith("Chưa XĐ"));
         return (
-          <td key={colLabel} className="py-2.5 px-3">
+          <td key={colLabel} className="py-2 px-2.5">
             <button
               onClick={() =>
                 setActiveCell({
@@ -234,11 +273,11 @@
                   ...c,
                 })
               }
-              className="w-full text-left p-2 rounded-lg border border-transparent hover:border-emerald-300 hover:bg-emerald-50/60 transition group"
+              className="w-full text-left p-1.5 rounded-lg border border-transparent hover:border-emerald-300 hover:bg-emerald-50/60 transition group"
             >
               {isChuaXD ? (
                 <div>
-                  <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-xs">
+                  <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[11px]">
                     Chưa XĐ
                   </span>
                   <div className="text-[10px] text-slate-500 mt-0.5">TT 75/2025</div>
@@ -252,7 +291,7 @@
                     <span className="text-[10px] text-slate-500">{c.unit}</span>
                   </div>
                   {c.is_default_mrl && (
-                    <span className="inline-block mt-0.5 px-1.5 py-0.2 bg-blue-50 text-blue-700 rounded text-[10px] font-medium">
+                    <span className="inline-block mt-0.5 px-1 bg-blue-50 text-blue-700 rounded text-[9px] font-medium">
                       Mặc định 0.01
                     </span>
                   )}
@@ -267,22 +306,22 @@
         <div className="min-h-screen flex flex-col">
           {/* Header */}
           <header className="bg-emerald-900 text-white shadow-md">
-            <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="max-w-[1440px] mx-auto px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="bg-emerald-500 text-emerald-950 font-extrabold px-2 py-0.5 rounded text-xs tracking-wider">QA / MRL</span>
-                  <h1 className="text-lg sm:text-xl font-bold tracking-tight">AgriMRL — Tra cứu Dư lượng Thuốc BVTV Xuất khẩu</h1>
+                  <h1 className="text-base sm:text-lg font-bold tracking-tight">AgriMRL — Tra cứu Dư lượng Thuốc BVTV Xuất khẩu</h1>
                 </div>
                 <p className="text-emerald-200 text-xs mt-0.5">
                   Đối chiếu 8 nông sản chủ lực trên 7 thị trường (VN 75/2025/TT-BNNMT, EU, US EPA, KR MFDS, JP JFCRF, CN GB 2763, Codex)
                 </p>
               </div>
 
-              {/* Chuyen nhanh tra cuu */}
-              <div className="flex bg-emerald-950/80 p-1 rounded-xl border border-emerald-700/70 self-start sm:self-auto">
+              {/* Nut chuyen nhanh tra cuu */}
+              <div className="flex bg-emerald-950/80 p-1 rounded-xl border border-emerald-700/70 self-start sm:self-auto shrink-0">
                 <button
                   onClick={() => { setViewMode("ingredient"); setActiveCell(null); }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                     viewMode === "ingredient"
                       ? "bg-emerald-500 text-emerald-950 shadow-sm"
                       : "text-emerald-200 hover:text-white"
@@ -292,7 +331,7 @@
                 </button>
                 <button
                   onClick={() => { setViewMode("commodity"); setActiveCell(null); }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                     viewMode === "commodity"
                       ? "bg-emerald-500 text-emerald-950 shadow-sm"
                       : "text-emerald-200 hover:text-white"
@@ -304,9 +343,9 @@
             </div>
           </header>
 
-          <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-6 space-y-5">
-            {/* Thanh dieu khien va Bo loc */}
-            <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-4">
+          <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4">
+            {/* Thanh tim kiem va chon thi truong */}
+            <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3.5">
               {viewMode === "ingredient" ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
                   <div className="lg:col-span-5 relative" ref={searchBoxRef}>
@@ -323,7 +362,7 @@
                           setDropdownOpen(true);
                         }}
                         placeholder="Nhập tên hoạt chất (VD: Azoxystrobin, Carbendazim...)"
-                        className="w-full pl-3.5 pr-16 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-medium"
+                        className="w-full pl-3.5 pr-16 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-medium"
                       />
                       {searchQuery && (
                         <button
@@ -359,7 +398,7 @@
                                 setDropdownOpen(false);
                                 setActiveCell(null);
                               }}
-                              className={`w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-start justify-between gap-2 ${
+                              className={`w-full text-left px-3.5 py-2 hover:bg-emerald-50 transition flex items-start justify-between gap-2 ${
                                 item.slug === selectedSlug ? "bg-emerald-50/80" : ""
                               }`}
                             >
@@ -401,7 +440,7 @@
                           <button
                             key={m.code}
                             onClick={() => toggleMarket(m.code)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
                               active
                                 ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
                                 : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
@@ -415,7 +454,7 @@
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
                     <div className="lg:col-span-5 relative" ref={commBoxRef}>
                       <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
@@ -431,7 +470,7 @@
                             setCommDropdownOpen(true);
                           }}
                           placeholder="Gõ tên trái cây (Xoài, Thanh long, Chanh dây...)"
-                          className="w-full pl-3.5 pr-16 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-semibold"
+                          className="w-full pl-3.5 pr-16 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-semibold"
                         />
                         {commSearchText && (
                           <button
@@ -463,7 +502,7 @@
                                   setCommDropdownOpen(false);
                                   setActiveCell(null);
                                 }}
-                                className={`w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition flex items-center justify-between ${
+                                className={`w-full text-left px-3.5 py-2 hover:bg-emerald-50 transition flex items-center justify-between ${
                                   c.commodity_id === selectedCommodityId ? "bg-emerald-50/90 font-bold" : ""
                                 }`}
                               >
@@ -492,11 +531,11 @@
                         value={ingFilterInComm}
                         onChange={(e) => setIngFilterInComm(e.target.value)}
                         placeholder="Lọc tên hoạt chất hoặc mã CAS..."
-                        className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
+                        className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
                       />
                     </div>
 
-                    <div className="lg:col-span-3 flex items-center h-[42px]">
+                    <div className="lg:col-span-3 flex items-center h-[38px]">
                       <label className="flex items-center gap-2 cursor-pointer select-none bg-rose-50/80 border border-rose-200 px-3 py-2 rounded-lg w-full">
                         <input
                           type="checkbox"
@@ -509,7 +548,7 @@
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
                     <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Chọn nhanh:</span>
                     {commodities.map((c) => {
                       const isSel = c.commodity_id === selectedCommodityId;
@@ -544,7 +583,7 @@
                           <button
                             key={m.code}
                             onClick={() => toggleMarket(m.code)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
                               active
                                 ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
                                 : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
@@ -573,10 +612,10 @@
               )}
             </div>
 
-            {/* Bo cuc 2 cot: Bang MRL (9 cot) + Cot Van ban lien quan & Sap ban hanh (3 cot) */}
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-              {/* COT TRAI: MA TRAN MRL */}
-              <div className="xl:col-span-9">
+            {/* LUOI 2 COT CHINH: COT TRAI (BANG MRL - 9 COT) + COT PHAI (VAN BAN LIEN QUAN & SAP BAN HANH - 3 COT) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* COT TRAI: BANG MA TRAN MRL */}
+              <div className="lg:col-span-9 min-w-0">
                 {viewMode === "ingredient" ? (
                   <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
                     <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
@@ -591,12 +630,12 @@
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
-                          <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
-                            <th className="py-3 px-4 sticky left-0 bg-slate-100 z-10 min-w-[160px]">Nông sản (8 mặt hàng)</th>
+                          <tr className="bg-slate-100/80 border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase">
+                            <th className="py-2.5 px-3 sticky left-0 bg-slate-100 z-10 min-w-[145px]">Nông sản (8)</th>
                             {selectedMarkets.map((mCode) => {
                               const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
                               return (
-                                <th key={mCode} className="py-3 px-3 min-w-[120px]">
+                                <th key={mCode} className="py-2.5 px-2.5 min-w-[105px]">
                                   {info ? info.label : mCode}
                                 </th>
                               );
@@ -613,8 +652,8 @@
                           ) : (
                             (matrixData?.matrix || []).map((row) => (
                               <tr key={row.commodity_id} className="hover:bg-slate-50/80 transition">
-                                <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
-                                  <div className="font-bold text-slate-900">{row.name_vi}</div>
+                                <td className="py-2.5 px-3 sticky left-0 bg-white z-10 border-r border-slate-100">
+                                  <div className="font-bold text-xs sm:text-sm text-slate-900">{row.name_vi}</div>
                                   <div className="text-[11px] text-slate-500">
                                     {row.name_en} {row.codex_code ? `· ${row.codex_code}` : ""}
                                   </div>
@@ -654,17 +693,17 @@
                       </div>
                     </div>
 
-                    <div className="overflow-x-auto max-h-[700px] overflow-y-auto">
+                    <div className="overflow-x-auto max-h-[680px] overflow-y-auto">
                       <table className="w-full text-left border-collapse">
                         <thead className="sticky top-0 z-20">
-                          <tr className="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
-                            <th className="py-3 px-4 sticky left-0 bg-slate-100 z-30 min-w-[200px]">
+                          <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-700 uppercase">
+                            <th className="py-2.5 px-3 sticky left-0 bg-slate-100 z-30 min-w-[175px]">
                               Hoạt chất ({commMatrixData?.total_ingredients ?? 0})
                             </th>
                             {selectedMarkets.map((mCode) => {
                               const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
                               return (
-                                <th key={mCode} className="py-3 px-3 min-w-[120px] bg-slate-100">
+                                <th key={mCode} className="py-2.5 px-2.5 min-w-[105px] bg-slate-100">
                                   {info ? info.label : mCode}
                                 </th>
                               );
@@ -687,8 +726,8 @@
                           ) : (
                             (commMatrixData?.rows || []).map((row) => (
                               <tr key={row.ingredient_id} className="hover:bg-slate-50/80 transition">
-                                <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
-                                  <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                <td className="py-2.5 px-3 sticky left-0 bg-white z-10 border-r border-slate-100">
+                                  <div className="font-bold text-xs sm:text-sm text-slate-900 flex items-center gap-1.5 flex-wrap">
                                     <span>{row.standard_name_en}</span>
                                     {row.is_banned_in_vn && (
                                       <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] font-bold rounded">
@@ -718,31 +757,31 @@
                 )}
               </div>
 
-              {/* COT PHAI: VAN BAN PHAP LY LIEN QUAN & VAN BAN SAP BAN HANH */}
-              <aside className="xl:col-span-3 space-y-4">
-                {/* Khoi 1: Van ban sap ban hanh / Sap co hieu luc */}
+              {/* COT PHAI: VAN BAN PHAP LY CUA CAC THI TRUONG & VAN BAN SAP BAN HANH */}
+              <aside className="lg:col-span-3 space-y-4">
+                {/* Khoi 1: Van ban sap ban hanh */}
                 <div className="bg-white rounded-xl shadow-sm border border-amber-200 overflow-hidden">
-                  <div className="px-4 py-3 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+                  <div className="px-3.5 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                      <h3 className="font-bold text-xs uppercase tracking-wider text-amber-900">
-                        Văn bản sắp ban hành / Hiệu lực mới
+                      <h3 className="font-bold text-[11px] uppercase tracking-wider text-amber-900">
+                        Văn bản sắp ban hành
                       </h3>
                     </div>
                     <span className="px-2 py-0.5 bg-amber-200/80 text-amber-950 rounded-full text-[11px] font-bold">
-                      {docsData.upcoming.length}
+                      {apiDocs.upcoming.length}
                     </span>
                   </div>
 
-                  <div className="p-3.5 space-y-3 max-h-[300px] overflow-y-auto divide-y divide-slate-100">
+                  <div className="p-3.5 space-y-3 max-h-[260px] overflow-y-auto divide-y divide-slate-100">
                     {loadingDocs ? (
-                      <p className="text-xs text-slate-400 text-center py-3">Đang kiểm tra lộ trình pháp lý...</p>
-                    ) : docsData.upcoming.length === 0 ? (
+                      <p className="text-xs text-slate-400 text-center py-2">Đang kiểm tra lộ trình...</p>
+                    ) : apiDocs.upcoming.length === 0 ? (
                       <p className="text-xs text-slate-500 leading-relaxed">
-                        Chưa ghi nhận dự thảo hoặc quy định sửa đổi sắp có hiệu lực cho các thị trường đang chọn.
+                        Chưa ghi nhận văn bản sửa đổi sắp có hiệu lực cho lựa chọn này.
                       </p>
                     ) : (
-                      docsData.upcoming.map((doc) => (
+                      apiDocs.upcoming.map((doc) => (
                         <div key={doc.document_id} className="pt-2.5 first:pt-0 space-y-1">
                           <div className="flex items-center justify-between gap-1">
                             <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 font-bold text-[10px] rounded">
@@ -773,24 +812,22 @@
                   </div>
                 </div>
 
-                {/* Khoi 2: Van ban phap ly hien hanh lien quan */}
+                {/* Khoi 2: Van ban phap ly lien quan cua cac thi truong */}
                 <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                    <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700">
+                  <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-700">
                       Văn bản pháp lý liên quan
                     </h3>
-                    <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded-full text-[11px] font-bold">
-                      {docsData.active.length}
+                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[11px] font-bold">
+                      {consolidatedActiveDocs.length}
                     </span>
                   </div>
 
-                  <div className="p-3.5 space-y-3 max-h-[420px] overflow-y-auto divide-y divide-slate-100">
-                    {loadingDocs ? (
-                      <p className="text-xs text-slate-400 text-center py-3">Đang tải văn bản căn cứ...</p>
-                    ) : docsData.active.length === 0 ? (
+                  <div className="p-3.5 space-y-3 max-h-[450px] overflow-y-auto divide-y divide-slate-100">
+                    {consolidatedActiveDocs.length === 0 ? (
                       <p className="text-xs text-slate-500">Không có văn bản căn cứ cho lựa chọn hiện tại.</p>
                     ) : (
-                      docsData.active.map((doc) => (
+                      consolidatedActiveDocs.map((doc) => (
                         <div key={doc.document_id} className="pt-2.5 first:pt-0 space-y-1">
                           <div className="flex items-center justify-between gap-1">
                             <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold text-[10px] rounded">
@@ -803,7 +840,9 @@
                             )}
                           </div>
                           <div className="font-bold text-xs text-slate-900">{doc.document_number}</div>
-                          <p className="text-[11px] text-slate-600 line-clamp-2">{doc.title}</p>
+                          {doc.title && (
+                            <p className="text-[11px] text-slate-600 line-clamp-2">{doc.title}</p>
+                          )}
                           {doc.ai_summary_vi && (
                             <p className="text-[11px] text-slate-500">{doc.ai_summary_vi}</p>
                           )}

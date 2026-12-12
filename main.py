@@ -29,7 +29,14 @@ def get_db():
 
 @app.get("/")
 async def serve_frontend():
-    return FileResponse("test_mrl_frontend.html")
+    return FileResponse(
+        "test_mrl_frontend.html",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @app.get("/api/v1/commodities")
