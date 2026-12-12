@@ -27,7 +27,6 @@
     ];
 
     function App() {
-      // Che do xem: "ingredient" (theo hoat chat) | "commodity" (theo trai cay / nong san)
       const [viewMode, setViewMode] = useState("ingredient");
       const [selectedMarkets, setSelectedMarkets] = useState(["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]);
       const [activeCell, setActiveCell] = useState(null);
@@ -53,7 +52,10 @@
       const [loadingCommMatrix, setLoadingCommMatrix] = useState(false);
       const commBoxRef = useRef(null);
 
-      // Tai san danh sach hoat chat va danh sach nong san
+      // State cho cot Van ban phap ly & Sap ban hanh
+      const [docsData, setDocsData] = useState({ upcoming: [], active: [] });
+      const [loadingDocs, setLoadingDocs] = useState(false);
+
       useEffect(() => {
         async function initData() {
           try {
@@ -87,6 +89,34 @@
         initData();
       }, []);
 
+      // Tai danh sach van ban lien quan & van ban sap ban hanh
+      useEffect(() => {
+        async function loadDocuments() {
+          setLoadingDocs(true);
+          try {
+            const params = new URLSearchParams({
+              markets: selectedMarkets.join(","),
+            });
+            if (viewMode === "ingredient" && selectedSlug) {
+              params.set("ingredient_slug", selectedSlug);
+            } else if (viewMode === "commodity" && selectedCommodityId) {
+              params.set("commodity_id", selectedCommodityId);
+            }
+            const res = await fetch(`${API_BASE}/documents?${params.toString()}`);
+            const data = await res.json();
+            setDocsData({
+              upcoming: data.upcoming || [],
+              active: data.active || [],
+            });
+          } catch (err) {
+            console.error("Loi tai van ban phap ly:", err);
+          } finally {
+            setLoadingDocs(false);
+          }
+        }
+        loadDocuments();
+      }, [viewMode, selectedSlug, selectedCommodityId, selectedMarkets]);
+
       // Loc danh sach hoat chat o nhanh 1
       useEffect(() => {
         const timer = setTimeout(async () => {
@@ -110,7 +140,7 @@
         return () => clearTimeout(timer);
       }, [searchQuery, allIngredients]);
 
-      // Tai ma tran cho nhanh 1 (Hoat chat -> 8 nong san)
+      // Tai ma tran cho nhanh 1
       useEffect(() => {
         if (!selectedSlug) return;
         async function loadMatrix() {
@@ -129,7 +159,7 @@
         loadMatrix();
       }, [selectedSlug, selectedMarkets]);
 
-      // Tai ma tran cho nhanh 2 (Trai cay -> Tat ca hoat chat)
+      // Tai ma tran cho nhanh 2
       useEffect(() => {
         if (!selectedCommodityId) return;
         const timer = setTimeout(async () => {
@@ -237,7 +267,7 @@
         <div className="min-h-screen flex flex-col">
           {/* Header */}
           <header className="bg-emerald-900 text-white shadow-md">
-            <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="bg-emerald-500 text-emerald-950 font-extrabold px-2 py-0.5 rounded text-xs tracking-wider">QA / MRL</span>
@@ -274,12 +304,11 @@
             </div>
           </header>
 
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-5">
-            {/* Bo loc chung: Thi truong & O tim kiem theo nhanh */}
+          <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-6 space-y-5">
+            {/* Thanh dieu khien va Bo loc */}
             <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-4">
               {viewMode === "ingredient" ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-                  {/* Tim theo Hoat chat */}
                   <div className="lg:col-span-5 relative" ref={searchBoxRef}>
                     <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
                       Chọn hoặc tìm hoạt chất ({filteredIngredients.length} kết quả)
@@ -361,7 +390,6 @@
                     )}
                   </div>
 
-                  {/* Nut chon thi truong */}
                   <div className="lg:col-span-7">
                     <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
                       Thị trường hiển thị
@@ -387,10 +415,8 @@
                   </div>
                 </div>
               ) : (
-                /* Thanh dieu khien cho nhanh 2: Theo Nong san */
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-                    {/* O search / chon trai cay */}
                     <div className="lg:col-span-5 relative" ref={commBoxRef}>
                       <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
                         Chọn hoặc tìm loại trái cây / nông sản
@@ -457,7 +483,6 @@
                       )}
                     </div>
 
-                    {/* O loc nhanh hoat chat trong trai cay do */}
                     <div className="lg:col-span-4">
                       <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
                         Lọc nhanh hoạt chất trong bảng
@@ -471,7 +496,6 @@
                       />
                     </div>
 
-                    {/* Checkbox loc chat cam VN */}
                     <div className="lg:col-span-3 flex items-center h-[42px]">
                       <label className="flex items-center gap-2 cursor-pointer select-none bg-rose-50/80 border border-rose-200 px-3 py-2 rounded-lg w-full">
                         <input
@@ -485,7 +509,6 @@
                     </div>
                   </div>
 
-                  {/* Chon nhanh 8 loai trai cay dang the (pills) + chon thi truong */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
                     <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Chọn nhanh:</span>
                     {commodities.map((c) => {
@@ -536,7 +559,6 @@
                 </div>
               )}
 
-              {/* Canh bao hoat chat cam tai Viet Nam (khi o nhanh 1) */}
               {viewMode === "ingredient" && matrixData?.ingredient?.is_banned_in_vn && (
                 <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 flex items-start gap-3">
                   <span className="bg-rose-600 text-white text-xs font-bold px-2 py-0.5 rounded shrink-0 mt-0.5">
@@ -551,150 +573,260 @@
               )}
             </div>
 
-            {/* Bang ket qua */}
-            {viewMode === "ingredient" ? (
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
-                  <h2 className="font-bold text-base text-slate-900">
-                    {matrixData?.ingredient?.standard_name_en || "Đang tải dữ liệu..."}
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Đơn vị: <span className="font-semibold">mg/kg (ppm)</span> · Dấu <span className="font-semibold">*</span>: Ngưỡng định lượng (LOD) · Bấm vào từng ô để xem quy định gốc
-                  </p>
-                </div>
+            {/* Bo cuc 2 cot: Bang MRL (9 cot) + Cot Van ban lien quan & Sap ban hanh (3 cot) */}
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              {/* COT TRAI: MA TRAN MRL */}
+              <div className="xl:col-span-9">
+                {viewMode === "ingredient" ? (
+                  <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70">
+                      <h2 className="font-bold text-base text-slate-900">
+                        {matrixData?.ingredient?.standard_name_en || "Đang tải dữ liệu..."}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Đơn vị: <span className="font-semibold">mg/kg (ppm)</span> · Dấu <span className="font-semibold">*</span>: Ngưỡng định lượng (LOD) · Bấm vào từng ô để xem quy định gốc
+                      </p>
+                    </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
-                        <th className="py-3 px-4 sticky left-0 bg-slate-100 z-10 min-w-[170px]">Nông sản (8 mặt hàng)</th>
-                        {selectedMarkets.map((mCode) => {
-                          const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
-                          return (
-                            <th key={mCode} className="py-3 px-4 min-w-[130px]">
-                              {info ? info.label : mCode}
-                            </th>
-                          );
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 text-sm">
-                      {loadingMatrix ? (
-                        <tr>
-                          <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
-                            Đang đồng bộ ma trận MRL...
-                          </td>
-                        </tr>
-                      ) : (
-                        (matrixData?.matrix || []).map((row) => (
-                          <tr key={row.commodity_id} className="hover:bg-slate-50/80 transition">
-                            <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
-                              <div className="font-bold text-slate-900">{row.name_vi}</div>
-                              <div className="text-[11px] text-slate-500">
-                                {row.name_en} {row.codex_code ? `· ${row.codex_code}` : ""}
-                              </div>
-                            </td>
-                            {selectedMarkets.map((mCode) =>
-                              renderMrlCell(
-                                row.markets[mCode],
-                                `${row.name_vi} (${row.name_en})`,
-                                mCode,
-                                matrixData.ingredient.standard_name_en
-                              )
-                            )}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
+                            <th className="py-3 px-4 sticky left-0 bg-slate-100 z-10 min-w-[160px]">Nông sản (8 mặt hàng)</th>
+                            {selectedMarkets.map((mCode) => {
+                              const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
+                              return (
+                                <th key={mCode} className="py-3 px-3 min-w-[120px]">
+                                  {info ? info.label : mCode}
+                                </th>
+                              );
+                            })}
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 text-sm">
+                          {loadingMatrix ? (
+                            <tr>
+                              <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
+                                Đang đồng bộ ma trận MRL...
+                              </td>
+                            </tr>
+                          ) : (
+                            (matrixData?.matrix || []).map((row) => (
+                              <tr key={row.commodity_id} className="hover:bg-slate-50/80 transition">
+                                <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
+                                  <div className="font-bold text-slate-900">{row.name_vi}</div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {row.name_en} {row.codex_code ? `· ${row.codex_code}` : ""}
+                                  </div>
+                                </td>
+                                {selectedMarkets.map((mCode) =>
+                                  renderMrlCell(
+                                    row.markets[mCode],
+                                    `${row.name_vi} (${row.name_en})`,
+                                    mCode,
+                                    matrixData.ingredient.standard_name_en
+                                  )
+                                )}
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="font-bold text-base text-slate-900">
+                          {commMatrixData?.commodity
+                            ? `${commMatrixData.commodity.name_vi} (${commMatrixData.commodity.name_en})`
+                            : "Đang tải nông sản..."}
+                          {commMatrixData?.commodity?.codex_code && (
+                            <span className="ml-2 px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-xs font-mono">
+                              {commMatrixData.commodity.codex_code}
+                            </span>
+                          )}
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Hiển thị <span className="font-bold text-emerald-700">{commMatrixData?.total_ingredients ?? 0}</span> hoạt chất đang được các thị trường đã chọn quản lý · Bấm vào từng ô để xem quy định gốc
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto max-h-[700px] overflow-y-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="sticky top-0 z-20">
+                          <tr className="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
+                            <th className="py-3 px-4 sticky left-0 bg-slate-100 z-30 min-w-[200px]">
+                              Hoạt chất ({commMatrixData?.total_ingredients ?? 0})
+                            </th>
+                            {selectedMarkets.map((mCode) => {
+                              const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
+                              return (
+                                <th key={mCode} className="py-3 px-3 min-w-[120px] bg-slate-100">
+                                  {info ? info.label : mCode}
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 text-sm">
+                          {loadingCommMatrix ? (
+                            <tr>
+                              <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
+                                Đang tải danh sách hoạt chất cho nông sản...
+                              </td>
+                            </tr>
+                          ) : (commMatrixData?.rows || []).length === 0 ? (
+                            <tr>
+                              <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
+                                Không có hoạt chất nào khớp với bộ lọc hiện tại.
+                              </td>
+                            </tr>
+                          ) : (
+                            (commMatrixData?.rows || []).map((row) => (
+                              <tr key={row.ingredient_id} className="hover:bg-slate-50/80 transition">
+                                <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
+                                  <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                    <span>{row.standard_name_en}</span>
+                                    {row.is_banned_in_vn && (
+                                      <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] font-bold rounded">
+                                        CẤM VN
+                                      </span>
+                                    )}
+                                  </div>
+                                  {row.cas_number && (
+                                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">{row.cas_number}</div>
+                                  )}
+                                </td>
+                                {selectedMarkets.map((mCode) =>
+                                  renderMrlCell(
+                                    row.markets[mCode],
+                                    `${commMatrixData.commodity.name_vi} (${commMatrixData.commodity.name_en})`,
+                                    mCode,
+                                    row.standard_name_en
+                                  )
+                                )}
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
-            ) : (
-              /* Bang ket qua nhanh 2: Theo Nong san */
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-bold text-base text-slate-900">
-                      {commMatrixData?.commodity
-                        ? `${commMatrixData.commodity.name_vi} (${commMatrixData.commodity.name_en})`
-                        : "Đang tải nông sản..."}
-                      {commMatrixData?.commodity?.codex_code && (
-                        <span className="ml-2 px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-xs font-mono">
-                          {commMatrixData.commodity.codex_code}
-                        </span>
-                      )}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Hiển thị <span className="font-bold text-emerald-700">{commMatrixData?.total_ingredients ?? 0}</span> hoạt chất đang được các thị trường đã chọn quản lý · Bấm vào từng ô để xem quy định gốc
-                    </p>
+
+              {/* COT PHAI: VAN BAN PHAP LY LIEN QUAN & VAN BAN SAP BAN HANH */}
+              <aside className="xl:col-span-3 space-y-4">
+                {/* Khoi 1: Van ban sap ban hanh / Sap co hieu luc */}
+                <div className="bg-white rounded-xl shadow-sm border border-amber-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                      <h3 className="font-bold text-xs uppercase tracking-wider text-amber-900">
+                        Văn bản sắp ban hành / Hiệu lực mới
+                      </h3>
+                    </div>
+                    <span className="px-2 py-0.5 bg-amber-200/80 text-amber-950 rounded-full text-[11px] font-bold">
+                      {docsData.upcoming.length}
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 space-y-3 max-h-[300px] overflow-y-auto divide-y divide-slate-100">
+                    {loadingDocs ? (
+                      <p className="text-xs text-slate-400 text-center py-3">Đang kiểm tra lộ trình pháp lý...</p>
+                    ) : docsData.upcoming.length === 0 ? (
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        Chưa ghi nhận dự thảo hoặc quy định sửa đổi sắp có hiệu lực cho các thị trường đang chọn.
+                      </p>
+                    ) : (
+                      docsData.upcoming.map((doc) => (
+                        <div key={doc.document_id} className="pt-2.5 first:pt-0 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 font-bold text-[10px] rounded">
+                              {doc.market_code}
+                            </span>
+                            <span className="text-[11px] font-semibold text-amber-700">
+                              Áp dụng: {doc.effective_date}
+                            </span>
+                          </div>
+                          <div className="font-bold text-xs text-slate-900">{doc.document_number}</div>
+                          <p className="text-[11px] text-slate-600 line-clamp-2">{doc.title}</p>
+                          {doc.ai_summary_vi && (
+                            <p className="text-[11px] text-slate-500 italic">{doc.ai_summary_vi}</p>
+                          )}
+                          {doc.source_url && (
+                            <a
+                              href={doc.source_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-block text-[11px] font-semibold text-amber-800 hover:underline"
+                            >
+                              ↗ Xem công báo dự thảo
+                            </a>
+                          )}
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 
-                <div className="overflow-x-auto max-h-[680px] overflow-y-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 z-20">
-                      <tr className="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
-                        <th className="py-3 px-4 sticky left-0 bg-slate-100 z-30 min-w-[210px]">
-                          Hoạt chất ({commMatrixData?.total_ingredients ?? 0})
-                        </th>
-                        {selectedMarkets.map((mCode) => {
-                          const info = AVAILABLE_MARKETS.find(x => x.code === mCode);
-                          return (
-                            <th key={mCode} className="py-3 px-4 min-w-[130px] bg-slate-100">
-                              {info ? info.label : mCode}
-                            </th>
-                          );
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 text-sm">
-                      {loadingCommMatrix ? (
-                        <tr>
-                          <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
-                            Đang tải danh sách hoạt chất cho nông sản...
-                          </td>
-                        </tr>
-                      ) : (commMatrixData?.rows || []).length === 0 ? (
-                        <tr>
-                          <td colSpan={selectedMarkets.length + 1} className="py-10 text-center text-slate-400">
-                            Không có hoạt chất nào khớp với bộ lọc hiện tại.
-                          </td>
-                        </tr>
-                      ) : (
-                        (commMatrixData?.rows || []).map((row) => (
-                          <tr key={row.ingredient_id} className="hover:bg-slate-50/80 transition">
-                            <td className="py-3 px-4 sticky left-0 bg-white z-10 border-r border-slate-100">
-                              <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                                <span>{row.standard_name_en}</span>
-                                {row.is_banned_in_vn && (
-                                  <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] font-bold rounded">
-                                    CẤM VN
-                                  </span>
-                                )}
-                              </div>
-                              {row.cas_number && (
-                                <div className="text-[11px] text-slate-400 font-mono mt-0.5">{row.cas_number}</div>
-                              )}
-                            </td>
-                            {selectedMarkets.map((mCode) =>
-                              renderMrlCell(
-                                row.markets[mCode],
-                                `${commMatrixData.commodity.name_vi} (${commMatrixData.commodity.name_en})`,
-                                mCode,
-                                row.standard_name_en
-                              )
+                {/* Khoi 2: Van ban phap ly hien hanh lien quan */}
+                <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700">
+                      Văn bản pháp lý liên quan
+                    </h3>
+                    <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded-full text-[11px] font-bold">
+                      {docsData.active.length}
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 space-y-3 max-h-[420px] overflow-y-auto divide-y divide-slate-100">
+                    {loadingDocs ? (
+                      <p className="text-xs text-slate-400 text-center py-3">Đang tải văn bản căn cứ...</p>
+                    ) : docsData.active.length === 0 ? (
+                      <p className="text-xs text-slate-500">Không có văn bản căn cứ cho lựa chọn hiện tại.</p>
+                    ) : (
+                      docsData.active.map((doc) => (
+                        <div key={doc.document_id} className="pt-2.5 first:pt-0 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold text-[10px] rounded">
+                              {doc.market_code}
+                            </span>
+                            {doc.effective_date && (
+                              <span className="text-[10px] text-slate-400">
+                                Hiệu lực: {doc.effective_date}
+                              </span>
                             )}
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                          </div>
+                          <div className="font-bold text-xs text-slate-900">{doc.document_number}</div>
+                          <p className="text-[11px] text-slate-600 line-clamp-2">{doc.title}</p>
+                          {doc.ai_summary_vi && (
+                            <p className="text-[11px] text-slate-500">{doc.ai_summary_vi}</p>
+                          )}
+                          {doc.source_url && (
+                            <a
+                              href={doc.source_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-block text-[11px] font-semibold text-emerald-700 hover:underline"
+                            >
+                              ↗ Nguồn pháp lý gốc
+                            </a>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              </aside>
+            </div>
           </main>
 
-          {/* Ngan keo xem chi tiet phap ly */}
+          {/* Ngan keo xem chi tiet o MRL */}
           {activeCell && (
             <div className="fixed inset-0 bg-slate-900/40 z-40 flex justify-end" onClick={() => setActiveCell(null)}>
               <div

@@ -12,7 +12,7 @@ DATABASE_URL = os.environ.get(
     "postgresql://neondb_owner:npg_ngheM5LT6WVS@ep-icy-grass-binj8ros-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
 )
 
-app = FastAPI(title="AgriMRL API", version="2.1.0")
+app = FastAPI(title="AgriMRL API", version="2.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,6 +43,105 @@ async def list_commodities():
                 ORDER BY name_vi ASC;
             """)
             return {"items": cur.fetchall()}
+    finally:
+        conn.close()
+
+
+@app.get("/api/v1/documents")
+async def list_regulatory_documents(
+    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
+    ingredient_slug: Optional[str] = Query(default=None),
+    commodity_id: Optional[str] = Query(default=None),
+):
+    market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
+    if not market_list:
+        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            # 1. Lay cac van ban sap ban hanh / sap co hieu luc (effective_date > CURRENT_DATE)
+            cur.execute("""
+                SELECT
+                    document_id::text AS document_id,
+                    market_code,
+                    document_number,
+                    title,
+                    published_date::text AS published_date,
+                    effective_date::text AS effective_date,
+                    source_url,
+                    ai_summary_vi
+                FROM regulatory_documents
+                WHERE market_code = ANY(%s)
+                  AND effective_date > CURRENT_DATE
+                ORDER BY effective_date ASC, market_code ASC;
+            """, (market_list,))
+            upcoming_docs = cur.fetchall()
+
+            # 2. Lay cac van ban hien hanh lien quan toi hoat chat / nong san dang xem
+            if ingredient_slug:
+                cur.execute("""
+                    SELECT DISTINCT
+                        rd.document_id::text AS document_id,
+                        rd.market_code,
+                        rd.document_number,
+                        rd.title,
+                        rd.published_date::text AS published_date,
+                        rd.effective_date::text AS effective_date,
+                        rd.source_url,
+                        rd.ai_summary_vi
+                    FROM regulatory_documents rd
+                    JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
+                    JOIN active_ingredients ai ON mr.ingredient_id = ai.ingredient_id
+                    WHERE ai.slug = %s
+                      AND mr.market_code = ANY(%s)
+                      AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                    ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
+                """, (ingredient_slug, market_list))
+                active_docs = cur.fetchall()
+            elif commodity_id:
+                cur.execute("""
+                    SELECT DISTINCT
+                        rd.document_id::text AS document_id,
+                        rd.market_code,
+                        rd.document_number,
+                        rd.title,
+                        rd.published_date::text AS published_date,
+                        rd.effective_date::text AS effective_date,
+                        rd.source_url,
+                        rd.ai_summary_vi
+                    FROM regulatory_documents rd
+                    JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
+                    WHERE mr.commodity_id::text = %s
+                      AND mr.market_code = ANY(%s)
+                      AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                    ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST
+                    LIMIT 30;
+                """, (commodity_id, market_list))
+                active_docs = cur.fetchall()
+            else:
+                cur.execute("""
+                    SELECT
+                        document_id::text AS document_id,
+                        market_code,
+                        document_number,
+                        title,
+                        published_date::text AS published_date,
+                        effective_date::text AS effective_date,
+                        source_url,
+                        ai_summary_vi
+                    FROM regulatory_documents
+                    WHERE market_code = ANY(%s)
+                      AND (effective_date IS NULL OR effective_date <= CURRENT_DATE)
+                    ORDER BY effective_date DESC NULLS LAST
+                    LIMIT 25;
+                """, (market_list,))
+                active_docs = cur.fetchall()
+
+            return {
+                "upcoming": upcoming_docs,
+                "active": active_docs,
+            }
     finally:
         conn.close()
 
