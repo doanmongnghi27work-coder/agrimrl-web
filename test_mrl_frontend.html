@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" translate="no">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="google" content="notranslate" />
   <title>AgriMRL — Hệ thống Tra cứu Dư lượng Thuốc BVTV Quốc tế</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -31,7 +32,7 @@
       const [selectedMarkets, setSelectedMarkets] = useState(["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]);
       const [activeCell, setActiveCell] = useState(null);
 
-      // Nhanh 1: Theo Hoat chat
+      // Branch 1: By Active Ingredient
       const [allIngredients, setAllIngredients] = useState([]);
       const [filteredIngredients, setFilteredIngredients] = useState([]);
       const [searchQuery, setSearchQuery] = useState("");
@@ -41,7 +42,7 @@
       const [loadingMatrix, setLoadingMatrix] = useState(false);
       const searchBoxRef = useRef(null);
 
-      // Nhanh 2: Theo Nong san (Trai cay)
+      // Branch 2: By Commodity
       const [commodities, setCommodities] = useState([]);
       const [selectedCommodityId, setSelectedCommodityId] = useState("");
       const [commSearchText, setCommSearchText] = useState("");
@@ -52,7 +53,7 @@
       const [loadingCommMatrix, setLoadingCommMatrix] = useState(false);
       const commBoxRef = useRef(null);
 
-      // Van ban phap ly tu API (bao gom ca van ban sap ban hanh)
+      // Regulatory documents strictly scoped to current selection
       const [apiDocs, setApiDocs] = useState({ upcoming: [], active: [] });
       const [loadingDocs, setLoadingDocs] = useState(false);
 
@@ -83,22 +84,25 @@
               setCommSearchText(`${defComm.name_vi} (${defComm.name_en})`);
             }
           } catch (err) {
-            console.error("Loi khoi tao du lieu:", err);
+            console.error("Init error:", err);
           }
         }
         initData();
       }, []);
 
-      // Goi API /api/v1/documents (neu backend da cap nhat)
       useEffect(() => {
         async function loadDocuments() {
           setLoadingDocs(true);
+          setApiDocs({ upcoming: [], active: [] });
           try {
             const params = new URLSearchParams({ markets: selectedMarkets.join(",") });
             if (viewMode === "ingredient" && selectedSlug) {
               params.set("ingredient_slug", selectedSlug);
             } else if (viewMode === "commodity" && selectedCommodityId) {
               params.set("commodity_id", selectedCommodityId);
+            } else {
+              setLoadingDocs(false);
+              return;
             }
             const res = await fetch(`${API_BASE}/documents?${params.toString()}`);
             if (res.ok) {
@@ -109,7 +113,7 @@
               });
             }
           } catch (err) {
-            console.warn("Dang dung danh sach van ban trich xuat truc tiep tu ma tran.");
+            console.warn("Document fetch error:", err);
           } finally {
             setLoadingDocs(false);
           }
@@ -117,7 +121,6 @@
         loadDocuments();
       }, [viewMode, selectedSlug, selectedCommodityId, selectedMarkets]);
 
-      // Loc danh sach hoat chat nhanh 1
       useEffect(() => {
         const timer = setTimeout(async () => {
           const q = searchQuery.trim();
@@ -140,7 +143,6 @@
         return () => clearTimeout(timer);
       }, [searchQuery, allIngredients]);
 
-      // Tai ma tran nhanh 1
       useEffect(() => {
         if (!selectedSlug) return;
         async function loadMatrix() {
@@ -151,7 +153,7 @@
             const data = await res.json();
             setMatrixData(data);
           } catch (err) {
-            console.error("Loi tai bang MRL hoat chat:", err);
+            console.error("Ingredient matrix error:", err);
           } finally {
             setLoadingMatrix(false);
           }
@@ -159,7 +161,6 @@
         loadMatrix();
       }, [selectedSlug, selectedMarkets]);
 
-      // Tai ma tran nhanh 2
       useEffect(() => {
         if (!selectedCommodityId) return;
         const timer = setTimeout(async () => {
@@ -174,7 +175,7 @@
             const data = await res.json();
             setCommMatrixData(data);
           } catch (err) {
-            console.error("Loi tai bang MRL nong san:", err);
+            console.error("Commodity matrix error:", err);
           } finally {
             setLoadingCommMatrix(false);
           }
@@ -195,11 +196,9 @@
         return () => document.removeEventListener("mousedown", handleClickOutside);
       }, []);
 
-      // Tu dong tong hop toan bo van ban phap ly cua cac thi truong tu du lieu dang hien thi + API
-      const consolidatedActiveDocs = useMemo(() => {
+      const scopedActiveDocs = useMemo(() => {
         const docMap = new Map();
 
-        // 1. Lay tu API /documents neu co
         (apiDocs.active || []).forEach((d) => {
           const key = `${d.market_code}__${d.document_number}`;
           if (!docMap.has(key)) {
@@ -207,7 +206,7 @@
           }
         });
 
-        // 2. Trich xuat them tu tung o trong ma tran dang xem (dam bao luon hien du 7 thi truong)
+        // Chi bo sung tu chinh ma tran cua hop chat / nong san dang xem
         const sourceRows = viewMode === "ingredient" ? (matrixData?.matrix || []) : (commMatrixData?.rows || []);
         sourceRows.forEach((row) => {
           selectedMarkets.forEach((mCode) => {
@@ -253,6 +252,11 @@
         );
       });
 
+      const currentSubjectName =
+        viewMode === "ingredient"
+          ? (matrixData?.ingredient?.standard_name_en || searchQuery || "hoạt chất")
+          : (commMatrixData?.commodity?.name_vi || "nông sản");
+
       const renderMrlCell = (c, rowLabel, colLabel, ingredientName) => {
         if (!c) {
           return (
@@ -262,6 +266,9 @@
           );
         }
         const isChuaXD = c.current_mrl === null || (c.footnotes && c.footnotes.startsWith("Chưa XĐ"));
+        const hasPrevious = c.previous_mrl !== null && c.previous_mrl !== c.current_mrl;
+        const hasUpcoming = c.upcoming_mrl !== null && c.upcoming_mrl !== c.current_mrl;
+
         return (
           <td key={colLabel} className="py-2 px-2.5">
             <button
@@ -284,6 +291,11 @@
                 </div>
               ) : (
                 <div>
+                  {hasPrevious && (
+                    <div className="text-[10px] text-slate-400 line-through">
+                      Cũ: {`${c.previous_mrl}${c.previous_is_lod ? "*" : ""} ${c.unit}`}
+                    </div>
+                  )}
                   <div className="flex items-baseline gap-1">
                     <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700">
                       {`${c.current_mrl}${c.is_lod ? "*" : ""}`}
@@ -294,6 +306,11 @@
                     <span className="inline-block mt-0.5 px-1 bg-blue-50 text-blue-700 rounded text-[9px] font-medium">
                       Mặc định 0.01
                     </span>
+                  )}
+                  {hasUpcoming && (
+                    <div className="mt-0.5 px-1 py-0.2 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">
+                      Sắp tới: {`${c.upcoming_mrl}${c.upcoming_is_lod ? "*" : ""}`}
+                    </div>
                   )}
                 </div>
               )}
@@ -317,7 +334,6 @@
                 </p>
               </div>
 
-              {/* Nut chuyen nhanh tra cuu */}
               <div className="flex bg-emerald-950/80 p-1 rounded-xl border border-emerald-700/70 self-start sm:self-auto shrink-0">
                 <button
                   onClick={() => { setViewMode("ingredient"); setActiveCell(null); }}
@@ -327,7 +343,7 @@
                       : "text-emerald-200 hover:text-white"
                   }`}
                 >
-                  🧪 Theo Hoạt chất ({allIngredients.length})
+                  Theo Hoạt chất ({allIngredients.length})
                 </button>
                 <button
                   onClick={() => { setViewMode("commodity"); setActiveCell(null); }}
@@ -337,14 +353,14 @@
                       : "text-emerald-200 hover:text-white"
                   }`}
                 >
-                  🥭 Theo Nông sản ({commodities.length})
+                  Theo Nông sản ({commodities.length})
                 </button>
               </div>
             </div>
           </header>
 
           <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4">
-            {/* Thanh tim kiem va chon thi truong */}
+            {/* Search and Market Filters */}
             <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3.5">
               {viewMode === "ingredient" ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
@@ -612,9 +628,9 @@
               )}
             </div>
 
-            {/* LUOI 2 COT CHINH: COT TRAI (BANG MRL - 9 COT) + COT PHAI (VAN BAN LIEN QUAN & SAP BAN HANH - 3 COT) */}
+            {/* 2-Column Grid: MRL Table (9 cols) + Legal Documents Sidebar (3 cols) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              {/* COT TRAI: BANG MA TRAN MRL */}
+              {/* LEFT COLUMN: MRL TABLE */}
               <div className="lg:col-span-9 min-w-0">
                 {viewMode === "ingredient" ? (
                   <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
@@ -623,7 +639,7 @@
                         {matrixData?.ingredient?.standard_name_en || "Đang tải dữ liệu..."}
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Đơn vị: <span className="font-semibold">mg/kg (ppm)</span> · Dấu <span className="font-semibold">*</span>: Ngưỡng định lượng (LOD) · Bấm vào từng ô để xem quy định gốc
+                        Đơn vị: <span className="font-semibold">mg/kg (ppm)</span> · Dấu <span className="font-semibold">*</span>: Ngưỡng định lượng (LOD) · Bấm vào từng ô để xem quy định gốc & lịch sử thay đổi
                       </p>
                     </div>
 
@@ -757,18 +773,18 @@
                 )}
               </div>
 
-              {/* COT PHAI: VAN BAN PHAP LY CUA CAC THI TRUONG & VAN BAN SAP BAN HANH */}
+              {/* RIGHT COLUMN: REGULATORY DOCUMENTS SCOPED TO SELECTED COMPOUND / COMMODITY */}
               <aside className="lg:col-span-3 space-y-4">
-                {/* Khoi 1: Van ban sap ban hanh */}
+                {/* Upcoming Documents */}
                 <div className="bg-white rounded-xl shadow-sm border border-amber-200 overflow-hidden">
-                  <div className="px-3.5 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                      <h3 className="font-bold text-[11px] uppercase tracking-wider text-amber-900">
-                        Văn bản sắp ban hành
+                  <div className="px-3.5 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
+                      <h3 className="font-bold text-[11px] uppercase tracking-wider text-amber-900 truncate">
+                        Sắp công bố · {currentSubjectName}
                       </h3>
                     </div>
-                    <span className="px-2 py-0.5 bg-amber-200/80 text-amber-950 rounded-full text-[11px] font-bold">
+                    <span className="px-2 py-0.5 bg-amber-200/80 text-amber-950 rounded-full text-[11px] font-bold shrink-0">
                       {apiDocs.upcoming.length}
                     </span>
                   </div>
@@ -778,7 +794,7 @@
                       <p className="text-xs text-slate-400 text-center py-2">Đang kiểm tra lộ trình...</p>
                     ) : apiDocs.upcoming.length === 0 ? (
                       <p className="text-xs text-slate-500 leading-relaxed">
-                        Chưa ghi nhận văn bản sửa đổi sắp có hiệu lực cho lựa chọn này.
+                        Không có văn bản sửa đổi sắp có hiệu lực cho <span className="font-semibold text-slate-700">{currentSubjectName}</span>.
                       </p>
                     ) : (
                       apiDocs.upcoming.map((doc) => (
@@ -812,22 +828,22 @@
                   </div>
                 </div>
 
-                {/* Khoi 2: Van ban phap ly lien quan cua cac thi truong */}
+                {/* Active Related Documents */}
                 <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                  <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                    <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-700">
-                      Văn bản pháp lý liên quan
+                  <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-700 truncate">
+                      Văn bản của {currentSubjectName}
                     </h3>
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[11px] font-bold">
-                      {consolidatedActiveDocs.length}
+                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[11px] font-bold shrink-0">
+                      {scopedActiveDocs.length}
                     </span>
                   </div>
 
                   <div className="p-3.5 space-y-3 max-h-[450px] overflow-y-auto divide-y divide-slate-100">
-                    {consolidatedActiveDocs.length === 0 ? (
-                      <p className="text-xs text-slate-500">Không có văn bản căn cứ cho lựa chọn hiện tại.</p>
+                    {scopedActiveDocs.length === 0 ? (
+                      <p className="text-xs text-slate-500">Không có văn bản căn cứ cho {currentSubjectName}.</p>
                     ) : (
-                      consolidatedActiveDocs.map((doc) => (
+                      scopedActiveDocs.map((doc) => (
                         <div key={doc.document_id} className="pt-2.5 first:pt-0 space-y-1">
                           <div className="flex items-center justify-between gap-1">
                             <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold text-[10px] rounded">
@@ -865,7 +881,7 @@
             </div>
           </main>
 
-          {/* Ngan keo xem chi tiet o MRL */}
+          {/* Drawer for cell details */}
           {activeCell && (
             <div className="fixed inset-0 bg-slate-900/40 z-40 flex justify-end" onClick={() => setActiveCell(null)}>
               <div
@@ -888,17 +904,48 @@
                   </button>
                 </div>
 
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <div className="text-xs text-slate-500 uppercase font-semibold">Mức giới hạn tối đa (MRL)</div>
-                  {activeCell.current_mrl === null ? (
-                    <div className="mt-1">
-                      <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold text-sm">
-                        Chưa XĐ (Chưa quy định MRL riêng)
-                      </span>
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                  <div>
+                    <div className="text-xs text-slate-500 uppercase font-semibold">Mức giới hạn tối đa hiện hành (MRL)</div>
+                    {activeCell.current_mrl === null ? (
+                      <div className="mt-1">
+                        <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold text-sm">
+                          Chưa XĐ (Chưa quy định MRL riêng)
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-2xl font-extrabold text-emerald-700 mt-1">
+                        {activeCell.current_mrl}{activeCell.is_lod ? "*" : ""} <span className="text-sm font-normal text-slate-600">mg/kg</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeCell.previous_mrl !== null && activeCell.previous_mrl !== activeCell.current_mrl && (
+                    <div className="pt-2 border-t border-slate-200">
+                      <div className="text-[11px] text-slate-500 uppercase font-semibold">Định mức cũ (Trước khi điều chỉnh)</div>
+                      <div className="text-sm font-bold text-slate-500 line-through mt-0.5">
+                        {activeCell.previous_mrl}{activeCell.previous_is_lod ? "*" : ""} mg/kg
+                      </div>
+                      {activeCell.previous_doc_number && (
+                        <div className="text-[11px] text-slate-400">Theo văn bản cũ: {activeCell.previous_doc_number}</div>
+                      )}
                     </div>
-                  ) : (
-                    <div className="text-2xl font-extrabold text-emerald-700 mt-1">
-                      {activeCell.current_mrl}{activeCell.is_lod ? "*" : ""} <span className="text-sm font-normal text-slate-600">mg/kg</span>
+                  )}
+
+                  {activeCell.upcoming_mrl !== null && activeCell.upcoming_mrl !== activeCell.current_mrl && (
+                    <div className="pt-2 border-t border-amber-200 bg-amber-50/70 -mx-2 px-2 py-2 rounded-lg">
+                      <div className="text-[11px] text-amber-900 uppercase font-bold">Định mức mới sắp áp dụng</div>
+                      <div className="text-base font-extrabold text-amber-800 mt-0.5">
+                        {activeCell.upcoming_mrl}{activeCell.upcoming_is_lod ? "*" : ""} mg/kg
+                        {activeCell.upcoming_effective_date && (
+                          <span className="text-xs font-normal text-amber-700 ml-1.5">
+                            (từ {activeCell.upcoming_effective_date})
+                          </span>
+                        )}
+                      </div>
+                      {activeCell.upcoming_doc_number && (
+                        <div className="text-[11px] text-amber-700">Văn bản: {activeCell.upcoming_doc_number}</div>
+                      )}
                     </div>
                   )}
                 </div>

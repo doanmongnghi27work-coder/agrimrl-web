@@ -12,7 +12,7 @@ DATABASE_URL = os.environ.get(
     "postgresql://neondb_owner:npg_ngheM5LT6WVS@ep-icy-grass-binj8ros-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
 )
 
-app = FastAPI(title="AgriMRL API", version="2.2.0")
+app = FastAPI(title="AgriMRL API", version="2.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -67,83 +67,122 @@ async def list_regulatory_documents(
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            # 1. Lay cac van ban sap ban hanh / sap co hieu luc (effective_date > CURRENT_DATE)
-            cur.execute("""
-                SELECT
-                    document_id::text AS document_id,
-                    market_code,
-                    document_number,
-                    title,
-                    published_date::text AS published_date,
-                    effective_date::text AS effective_date,
-                    source_url,
-                    ai_summary_vi
-                FROM regulatory_documents
-                WHERE market_code = ANY(%s)
-                  AND effective_date > CURRENT_DATE
-                ORDER BY effective_date ASC, market_code ASC;
-            """, (market_list,))
-            upcoming_docs = cur.fetchall()
+            upcoming_docs = []
+            active_docs = []
 
-            # 2. Lay cac van ban hien hanh lien quan toi hoat chat / nong san dang xem
             if ingredient_slug:
                 cur.execute("""
-                    SELECT DISTINCT
-                        rd.document_id::text AS document_id,
-                        rd.market_code,
-                        rd.document_number,
-                        rd.title,
-                        rd.published_date::text AS published_date,
-                        rd.effective_date::text AS effective_date,
-                        rd.source_url,
-                        rd.ai_summary_vi
-                    FROM regulatory_documents rd
-                    JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
-                    JOIN active_ingredients ai ON mr.ingredient_id = ai.ingredient_id
-                    WHERE ai.slug = %s
-                      AND mr.market_code = ANY(%s)
-                      AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
-                    ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
-                """, (ingredient_slug, market_list))
-                active_docs = cur.fetchall()
+                    SELECT ingredient_id::text AS ingredient_id, standard_name_en
+                    FROM active_ingredients
+                    WHERE slug = %s;
+                """, (ingredient_slug,))
+                ing = cur.fetchone()
+
+                if ing:
+                    kw = f"%{ing['standard_name_en']}%"
+                    # 1. Chi lay van ban sap cong bo cua RIENG hop chat nay
+                    cur.execute("""
+                        SELECT DISTINCT
+                            rd.document_id::text AS document_id,
+                            rd.market_code,
+                            rd.document_number,
+                            rd.title,
+                            rd.published_date::text AS published_date,
+                            rd.effective_date::text AS effective_date,
+                            rd.source_url,
+                            rd.ai_summary_vi
+                        FROM regulatory_documents rd
+                        LEFT JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
+                        WHERE rd.market_code = ANY(%s)
+                          AND rd.effective_date > CURRENT_DATE
+                          AND (
+                              mr.ingredient_id::text = %s
+                              OR rd.title ILIKE %s
+                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
+                          )
+                        ORDER BY rd.effective_date ASC, rd.market_code ASC;
+                    """, (market_list, ing["ingredient_id"], kw, kw))
+                    upcoming_docs = cur.fetchall()
+
+                    # 2. Chi lay van ban hien hanh quy dinh RIENG hop chat nay
+                    cur.execute("""
+                        SELECT DISTINCT
+                            rd.document_id::text AS document_id,
+                            rd.market_code,
+                            rd.document_number,
+                            rd.title,
+                            rd.published_date::text AS published_date,
+                            rd.effective_date::text AS effective_date,
+                            rd.source_url,
+                            rd.ai_summary_vi
+                        FROM regulatory_documents rd
+                        LEFT JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
+                        WHERE rd.market_code = ANY(%s)
+                          AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                          AND (
+                              mr.ingredient_id::text = %s
+                              OR rd.title ILIKE %s
+                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
+                          )
+                        ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
+                    """, (market_list, ing["ingredient_id"], kw, kw))
+                    active_docs = cur.fetchall()
+
             elif commodity_id:
                 cur.execute("""
-                    SELECT DISTINCT
-                        rd.document_id::text AS document_id,
-                        rd.market_code,
-                        rd.document_number,
-                        rd.title,
-                        rd.published_date::text AS published_date,
-                        rd.effective_date::text AS effective_date,
-                        rd.source_url,
-                        rd.ai_summary_vi
-                    FROM regulatory_documents rd
-                    JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
-                    WHERE mr.commodity_id::text = %s
-                      AND mr.market_code = ANY(%s)
-                      AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
-                    ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST
-                    LIMIT 30;
-                """, (commodity_id, market_list))
-                active_docs = cur.fetchall()
-            else:
-                cur.execute("""
-                    SELECT
-                        document_id::text AS document_id,
-                        market_code,
-                        document_number,
-                        title,
-                        published_date::text AS published_date,
-                        effective_date::text AS effective_date,
-                        source_url,
-                        ai_summary_vi
-                    FROM regulatory_documents
-                    WHERE market_code = ANY(%s)
-                      AND (effective_date IS NULL OR effective_date <= CURRENT_DATE)
-                    ORDER BY effective_date DESC NULLS LAST
-                    LIMIT 25;
-                """, (market_list,))
-                active_docs = cur.fetchall()
+                    SELECT commodity_id::text AS commodity_id, name_vi, name_en
+                    FROM commodities
+                    WHERE commodity_id::text = %s;
+                """, (commodity_id,))
+                comm = cur.fetchone()
+
+                if comm:
+                    kw_en = f"%{comm['name_en']}%"
+                    kw_vi = f"%{comm['name_vi']}%"
+                    # 1. Van ban sap cong bo lien quan den nong san dang chon
+                    cur.execute("""
+                        SELECT DISTINCT
+                            rd.document_id::text AS document_id,
+                            rd.market_code,
+                            rd.document_number,
+                            rd.title,
+                            rd.published_date::text AS published_date,
+                            rd.effective_date::text AS effective_date,
+                            rd.source_url,
+                            rd.ai_summary_vi
+                        FROM regulatory_documents rd
+                        LEFT JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
+                        WHERE rd.market_code = ANY(%s)
+                          AND rd.effective_date > CURRENT_DATE
+                          AND (
+                              mr.commodity_id::text = %s
+                              OR rd.title ILIKE %s
+                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
+                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
+                          )
+                        ORDER BY rd.effective_date ASC, rd.market_code ASC;
+                    """, (market_list, commodity_id, kw_en, kw_en, kw_vi))
+                    upcoming_docs = cur.fetchall()
+
+                    # 2. Van ban hien hanh ap dung cho nong san dang chon
+                    cur.execute("""
+                        SELECT DISTINCT
+                            rd.document_id::text AS document_id,
+                            rd.market_code,
+                            rd.document_number,
+                            rd.title,
+                            rd.published_date::text AS published_date,
+                            rd.effective_date::text AS effective_date,
+                            rd.source_url,
+                            rd.ai_summary_vi
+                        FROM regulatory_documents rd
+                        JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
+                        WHERE mr.commodity_id::text = %s
+                          AND mr.market_code = ANY(%s)
+                          AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                        ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
+                    """, (commodity_id, market_list))
+                    active_docs = cur.fetchall()
 
             return {
                 "upcoming": upcoming_docs,
@@ -188,6 +227,50 @@ async def search_ingredients(
         conn.close()
 
 
+def build_cell_payload(records_for_cell, row_key, m_code):
+    active_rec = None
+    previous_rec = None
+    upcoming_rec = None
+
+    for r in records_for_cell:
+        st = (r.get("status") or "active").lower()
+        if st == "active" and active_rec is None:
+            active_rec = r
+        elif st == "upcoming" and upcoming_rec is None:
+            upcoming_rec = r
+        elif st not in ("active", "upcoming") and previous_rec is None:
+            previous_rec = r
+
+    base = active_rec or upcoming_rec or previous_rec
+    if not base:
+        return None
+
+    return {
+        "record_id": f"{row_key}_{m_code}",
+        "current_mrl": float(active_rec["mrl_value"]) if (active_rec and active_rec["mrl_value"] is not None) else None,
+        "previous_mrl": float(previous_rec["mrl_value"]) if (previous_rec and previous_rec["mrl_value"] is not None) else None,
+        "previous_is_lod": bool(previous_rec["is_lod"]) if previous_rec else False,
+        "previous_doc_number": previous_rec["document_number"] if previous_rec else None,
+        "upcoming_mrl": float(upcoming_rec["mrl_value"]) if (upcoming_rec and upcoming_rec["mrl_value"] is not None) else None,
+        "upcoming_is_lod": bool(upcoming_rec["is_lod"]) if upcoming_rec else False,
+        "upcoming_effective_date": str(upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) if upcoming_rec and (upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) else None,
+        "upcoming_doc_number": upcoming_rec["document_number"] if upcoming_rec else None,
+        "unit": "mg/kg",
+        "is_lod": bool(base["is_lod"]),
+        "is_default_mrl": bool(base["is_default_mrl"]),
+        "residue_definition": base["market_residue_definition"],
+        "footnotes": base["footnotes"],
+        "valid_from": str(base["valid_from"]) if base["valid_from"] else None,
+        "document": {
+            "number": base["document_number"],
+            "title": base["document_title"],
+            "effective_date": str(base["effective_date"]) if base["effective_date"] else None,
+            "source_url": base["source_url"],
+            "summary_vi": base["ai_summary_vi"],
+        },
+    }
+
+
 @app.get("/api/v1/ingredients/{slug}/matrix")
 async def get_ingredient_matrix(
     slug: str,
@@ -220,6 +303,7 @@ async def get_ingredient_matrix(
                 SELECT
                     mr.commodity_id::text AS commodity_id,
                     mr.market_code,
+                    mr.status,
                     mr.mrl_value,
                     mr.is_lod,
                     mr.is_default_mrl,
@@ -235,37 +319,22 @@ async def get_ingredient_matrix(
                 LEFT JOIN regulatory_documents rd
                     ON mr.established_by_doc_id = rd.document_id
                 WHERE mr.ingredient_id::text = %s
-                  AND mr.status = 'active'
-                  AND mr.market_code = ANY(%s);
+                  AND mr.market_code = ANY(%s)
+                ORDER BY mr.valid_from DESC NULLS LAST, rd.effective_date DESC NULLS LAST;
             """, (ing["ingredient_id"], market_list))
             records = cur.fetchall()
 
-            rec_map = {}
+            grouped = {}
             for r in records:
                 key = (r["commodity_id"], r["market_code"])
-                rec_map[key] = {
-                    "record_id": f"{r['commodity_id']}_{r['market_code']}",
-                    "current_mrl": float(r["mrl_value"]) if r["mrl_value"] is not None else None,
-                    "unit": "mg/kg",
-                    "is_lod": bool(r["is_lod"]),
-                    "is_default_mrl": bool(r["is_default_mrl"]),
-                    "residue_definition": r["market_residue_definition"],
-                    "footnotes": r["footnotes"],
-                    "valid_from": str(r["valid_from"]) if r["valid_from"] else None,
-                    "document": {
-                        "number": r["document_number"],
-                        "title": r["document_title"],
-                        "effective_date": str(r["effective_date"]) if r["effective_date"] else None,
-                        "source_url": r["source_url"],
-                        "summary_vi": r["ai_summary_vi"],
-                    }
-                }
+                grouped.setdefault(key, []).append(r)
 
             matrix_rows = []
             for c in commodities:
                 cells = {}
                 for m_code in market_list:
-                    cells[m_code] = rec_map.get((c["commodity_id"], m_code))
+                    cell_recs = grouped.get((c["commodity_id"], m_code), [])
+                    cells[m_code] = build_cell_payload(cell_recs, c["commodity_id"], m_code)
                 matrix_rows.append({
                     "commodity_id": c["commodity_id"],
                     "codex_code": c["codex_code"],
@@ -315,6 +384,7 @@ async def get_commodity_matrix(
                     ai.standard_name_en,
                     ai.is_banned_in_vn,
                     mr.market_code,
+                    mr.status,
                     mr.mrl_value,
                     mr.is_lod,
                     mr.is_default_mrl,
@@ -332,45 +402,35 @@ async def get_commodity_matrix(
                 LEFT JOIN regulatory_documents rd
                     ON mr.established_by_doc_id = rd.document_id
                 WHERE mr.commodity_id::text = %s
-                  AND mr.status = 'active'
                   AND mr.market_code = ANY(%s)
                   AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
                   AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
-                ORDER BY ai.standard_name_en ASC;
+                ORDER BY ai.standard_name_en ASC, mr.valid_from DESC NULLS LAST;
             """, (commodity_id, market_list, keyword, keyword, keyword, only_banned_vn))
             records = cur.fetchall()
 
-            ing_map = {}
+            ing_meta = {}
+            grouped = {}
             for r in records:
                 ing_id = r["ingredient_id"]
-                if ing_id not in ing_map:
-                    ing_map[ing_id] = {
+                if ing_id not in ing_meta:
+                    ing_meta[ing_id] = {
                         "ingredient_id": ing_id,
                         "slug": r["slug"],
                         "cas_number": r["cas_number"],
                         "standard_name_en": r["standard_name_en"],
                         "is_banned_in_vn": bool(r["is_banned_in_vn"]),
-                        "markets": {m: None for m in market_list},
                     }
-                ing_map[ing_id]["markets"][r["market_code"]] = {
-                    "record_id": f"{ing_id}_{r['market_code']}",
-                    "current_mrl": float(r["mrl_value"]) if r["mrl_value"] is not None else None,
-                    "unit": "mg/kg",
-                    "is_lod": bool(r["is_lod"]),
-                    "is_default_mrl": bool(r["is_default_mrl"]),
-                    "residue_definition": r["market_residue_definition"],
-                    "footnotes": r["footnotes"],
-                    "valid_from": str(r["valid_from"]) if r["valid_from"] else None,
-                    "document": {
-                        "number": r["document_number"],
-                        "title": r["document_title"],
-                        "effective_date": str(r["effective_date"]) if r["effective_date"] else None,
-                        "source_url": r["source_url"],
-                        "summary_vi": r["ai_summary_vi"],
-                    }
-                }
+                grouped.setdefault((ing_id, r["market_code"]), []).append(r)
 
-            rows = list(ing_map.values())
+            rows = []
+            for ing_id, meta in ing_meta.items():
+                markets_obj = {}
+                for m_code in market_list:
+                    cell_recs = grouped.get((ing_id, m_code), [])
+                    markets_obj[m_code] = build_cell_payload(cell_recs, ing_id, m_code)
+                rows.append({**meta, "markets": markets_obj})
+
             return {
                 "commodity": comm,
                 "selected_markets": market_list,
