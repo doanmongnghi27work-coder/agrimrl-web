@@ -1,0 +1,28 @@
+name: Auto Sync Official MRL Regulations
+
+on:
+  schedule:
+    # Tu dong chay vao 02:00 sang gio Viet Nam (19:00 UTC) moi ngay
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    # Cho phep ban bam nut "Run workflow" thu cong bat cu luc nao
+
+jobs:
+  sync-mrl-database:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install database driver
+        run: pip install psycopg2-binary
+
+      - name: Run official MRL regulation scanner
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python auto_sync_mrl.py
