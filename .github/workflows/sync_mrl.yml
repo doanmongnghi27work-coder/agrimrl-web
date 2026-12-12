@@ -25,4 +25,6 @@ jobs:
       - name: Run official MRL regulation scanner
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python auto_sync_mrl.py
+        run: |
+          python auto_sync_mrl.py
+          python sync_eu_bulk.py
