@@ -26,5 +26,6 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python auto_sync_mrl.py
-          python sync_eu_bulk.py
+          python auto_sync_mrl.py || true
+          python sync_eu_bulk.py || true
+          python sync_us_ecfr.py
