@@ -49,10 +49,12 @@ def crawl_kr_pesticides():
     return sorted(found.values(), key=str.casefold)
 
 def sync_market_masters():
+    # Crawl external sources before opening the DB connection so a slow
+    # public site cannot leave the PostgreSQL SSL session idle for minutes.
+    kr_names = crawl_kr_pesticides()
     conn = get_db_connection()
     stats = {}
     try:
-        kr_names = crawl_kr_pesticides()
         kr_doc = get_or_create_document(
             conn=conn,
             market_code="KR",
@@ -63,14 +65,17 @@ def sync_market_masters():
             ai_summary_vi="Danh sách hoạt chất/thuốc BVTV của MFDS dùng làm master list; MRL cụ thể được lấy riêng từ bảng MRL.",
         )
         kr_created = 0
-        for name in kr_names:
+        for idx, name in enumerate(kr_names, start=1):
             before = conn.cursor()
-            before.execute("SELECT 1 FROM active_ingredients WHERE slug = %s LIMIT 1", (re.sub(r"[^a-z0-9]+","-",name.lower()).strip("-"),))
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+            before.execute("SELECT 1 FROM active_ingredients WHERE slug = %s LIMIT 1", (slug,))
             exists = before.fetchone()
             before.close()
             get_or_create_ingredient(conn, name)
             if not exists:
                 kr_created += 1
+            if idx % 200 == 0:
+                conn.commit()
 
         jp_doc = get_or_create_document(
             conn=conn,
@@ -82,15 +87,17 @@ def sync_market_masters():
             ai_summary_vi="Hoạt chất xuất hiện trong các thông báo sửa đổi/thiết lập MRL chính thức của JFCRF năm 2026.",
         )
         jp_created = 0
-        for name in JP_2026_SUBSTANCES:
+        for idx, name in enumerate(JP_2026_SUBSTANCES, start=1):
             before = conn.cursor()
-            slug = re.sub(r"[^a-z0-9]+","-",name.lower()).strip("-")
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
             before.execute("SELECT 1 FROM active_ingredients WHERE slug = %s LIMIT 1", (slug,))
             exists = before.fetchone()
             before.close()
             get_or_create_ingredient(conn, name)
             if not exists:
                 jp_created += 1
+            if idx % 50 == 0:
+                conn.commit()
 
         conn.commit()
         stats = {"KR_master_found": len(kr_names), "KR_created": kr_created, "JP_revision_master_created": jp_created}
