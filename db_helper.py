@@ -3,7 +3,7 @@ import re
 import unicodedata
 import hashlib
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor, execute_values
 
 
 def get_db_connection():
@@ -61,6 +61,37 @@ def get_or_create_document(
         """, (market_code, document_number, title[:450], effective_date, source_url, ai_summary_vi))
         return cur.fetchone()["document_id"]
 
+
+
+def bulk_ensure_ingredients(conn, standard_names):
+    """Ensure a market master list exists with one database round-trip."""
+    cleaned = []
+    seen = set()
+    for raw in standard_names or []:
+        name = re.sub(r"\s+", " ", (raw or "").strip())
+        if not name:
+            continue
+        slug = make_slug(name)
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        cleaned.append((slug, name[:100]))
+    if not cleaned:
+        return 0
+
+    with conn.cursor() as cur:
+        execute_values(
+            cur,
+            """
+            INSERT INTO active_ingredients (slug, standard_name_en, is_banned_in_vn)
+            VALUES %s
+            ON CONFLICT (slug) DO NOTHING
+            """,
+            cleaned,
+            page_size=500,
+        )
+    conn.commit()
+    return len(cleaned)
 
 def get_or_create_ingredient(
     conn,
