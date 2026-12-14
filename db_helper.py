@@ -120,7 +120,7 @@ def upsert_mrl_record(
     with conn.cursor() as cur:
         if status == "active":
             cur.execute("""
-                SELECT record_id::text AS record_id, mrl_value, is_lod
+                SELECT mrl_value, is_lod
                 FROM mrl_records
                 WHERE ingredient_id::text = %s
                   AND commodity_id::text = %s
@@ -139,15 +139,24 @@ def upsert_mrl_record(
                             established_by_doc_id = COALESCE(%s, established_by_doc_id),
                             market_residue_definition = COALESCE(%s, market_residue_definition),
                             footnotes = COALESCE(%s, footnotes)
-                        WHERE record_id::text = %s;
-                    """, (is_default_mrl, document_id, residue_definition, footnotes, existing["record_id"]))
+                        WHERE ingredient_id::text = %s
+                          AND commodity_id::text = %s
+                          AND market_code = %s
+                          AND status = 'active';
+                    """, (
+                        is_default_mrl, document_id, residue_definition, footnotes,
+                        ingredient_id, commodity_id, market_code
+                    ))
                     return "unchanged"
                 else:
                     cur.execute("""
                         UPDATE mrl_records
                         SET status = 'historical'
-                        WHERE record_id::text = %s;
-                    """, (existing["record_id"],))
+                        WHERE ingredient_id::text = %s
+                          AND commodity_id::text = %s
+                          AND market_code = %s
+                          AND status = 'active';
+                    """, (ingredient_id, commodity_id, market_code))
 
             cur.execute("""
                 INSERT INTO mrl_records (
@@ -163,7 +172,7 @@ def upsert_mrl_record(
 
         elif status == "upcoming":
             cur.execute("""
-                SELECT record_id::text AS record_id
+                SELECT 1
                 FROM mrl_records
                 WHERE ingredient_id::text = %s
                   AND commodity_id::text = %s
@@ -182,10 +191,14 @@ def upsert_mrl_record(
                         established_by_doc_id = COALESCE(%s, established_by_doc_id),
                         market_residue_definition = COALESCE(%s, market_residue_definition),
                         footnotes = COALESCE(%s, footnotes)
-                    WHERE record_id::text = %s;
+                    WHERE ingredient_id::text = %s
+                      AND commodity_id::text = %s
+                      AND market_code = %s
+                      AND status = 'upcoming';
                 """, (
                     mrl_value, is_lod, is_default_mrl, valid_from,
-                    document_id, residue_definition, footnotes, existing_up["record_id"]
+                    document_id, residue_definition, footnotes,
+                    ingredient_id, commodity_id, market_code
                 ))
             else:
                 cur.execute("""
