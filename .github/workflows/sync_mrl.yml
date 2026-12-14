@@ -1,6 +1,8 @@
 name: Auto Sync Official MRL Regulations
 
 on:
+  push:
+    branches: [main]
   schedule:
     # Tu dong chay vao 02:00 sang gio Viet Nam (19:00 UTC) moi ngay
     - cron: '0 19 * * *'
@@ -29,5 +31,8 @@ jobs:
         run: |
           python auto_sync_mrl.py || true
           python sync_eu_bulk.py || true
-          python sync_us_ecfr.py
-          python sync_kr_mfds.py
+          python sync_us_ecfr.py || true
+          python sync_kr_mfds.py || true
+          python sync_jp_ffcr.py || true
+          python sync_vn_regulation.py || true
+          python sync_market_defaults.py
