@@ -33,7 +33,7 @@ jobs:
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: timeout 300 python sync_market_masters.py || true
+        run: timeout 60 python sync_market_masters.py || true
 
       - name: Sync Vietnam MRL
         continue-on-error: true
