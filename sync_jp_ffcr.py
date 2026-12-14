@@ -9,6 +9,11 @@ from bs4 import BeautifulSoup
 from db_helper import get_db_connection, get_commodity_map, get_or_create_document, get_or_create_ingredient, upsert_mrl_record
 
 FFCR_ROOT = "https://db.ffcr.or.jp/front/?lng=en"
+# Known FFCR food-group page from the Foundation's published search-system documentation.
+# Additional IDs can be supplied as JP_FOOD_GROUP_IDS=Target:Id,Target:Id.
+KNOWN_FOOD_GROUP_IDS = {"Mango": "11600"}
+JP_FOOD_GROUP_IDS = os.environ.get("JP_FOOD_GROUP_IDS", "").strip()
+
 TARGETS = {
     "Mango": ["Mango", "mango"],
     "Dragon fruit": ["Dragon fruit", "dragon fruit"],
@@ -49,18 +54,36 @@ def parse_future(raw):
     return val, m.group(1).replace(".", "-").replace("/", "-")
 
 def discover_food_groups():
-    soup = BeautifulSoup(fetch(FFCR_ROOT), "html.parser")
     result = {}
-    for a in soup.find_all("a", href=True):
-        label = norm(a.get_text(" ", strip=True))
-        href = a["href"]
-        if "food_group_detail" not in href:
-            continue
-        for target, aliases in TARGETS.items():
-            if any(label.lower() == alias.lower() for alias in aliases):
-                if href.startswith("/"):
-                    href = "https://db.ffcr.or.jp" + href
-                result[target] = href
+    # 1) Explicit IDs configured for the deployment.
+    configured = {}
+    if JP_FOOD_GROUP_IDS:
+        for item in JP_FOOD_GROUP_IDS.split(","):
+            if ":" in item:
+                target, ident = item.split(":", 1)
+                configured[target.strip()] = ident.strip()
+    configured.update({k: v for k, v in KNOWN_FOOD_GROUP_IDS.items() if k not in configured})
+
+    for target, ident in configured.items():
+        if target in TARGETS and ident.isdigit():
+            result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}&lng=en"
+
+    # 2) Try live discovery as a fallback.
+    try:
+        soup = BeautifulSoup(fetch(FFCR_ROOT), "html.parser")
+        for a in soup.find_all("a", href=True):
+            label = norm(a.get_text(" ", strip=True))
+            href = a["href"]
+            if "food_group_detail" not in href:
+                continue
+            for target, aliases in TARGETS.items():
+                if any(alias.lower() in label.lower() for alias in aliases):
+                    if href.startswith("/"):
+                        href = "https://db.ffcr.or.jp" + href
+                    result[target] = href
+    except Exception as exc:
+        print(f"[JP-FFCR] Live food-group discovery unavailable: {exc}")
+
     return result
 
 def parse_food_group(url):
