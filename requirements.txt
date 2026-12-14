@@ -3,3 +3,5 @@ uvicorn
 asyncpg
 psycopg2-binary
 pydantic
+beautifulsoup4
+pypdf
