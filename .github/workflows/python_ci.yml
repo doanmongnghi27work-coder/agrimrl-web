@@ -1,0 +1,23 @@
+name: Python CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile application and sync scripts
+        run: |
+          python -m py_compile main.py db_helper.py auto_sync_mrl.py sync_eu_bulk.py sync_us_ecfr.py sync_kr_mfds.py sync_jp_ffcr.py sync_cn_gb2763.py sync_vn_regulation.py
