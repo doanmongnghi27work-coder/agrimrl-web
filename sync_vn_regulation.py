@@ -1,9 +1,8 @@
-import io
 import re
 import urllib.request
 from datetime import datetime
 
-from pypdf import PdfReader
+from bs4 import BeautifulSoup
 
 from db_helper import (
     get_db_connection,
@@ -13,7 +12,8 @@ from db_helper import (
     upsert_mrl_record,
 )
 
-SOURCE_URL = "https://congbao.chinhphu.vn/tai-ve-van-ban-so-50-2016-tt-byt-22705-17020?format=pdf#page=1"
+OFFICIAL_SOURCE_URL = "https://congbao.chinhphu.vn/van-ban/thong-tu-so-50-2016-tt-byt-22705.htm"
+DATA_MIRROR_URL = "https://files.thuvienphapluat.vn/uploads/DOC2HTM/VB_337490.htm"
 DOCUMENT_NUMBER = "50/2016/TT-BYT"
 
 TARGETS = {
@@ -23,107 +23,75 @@ TARGETS = {
     "Passion fruit": ["chanh dây", "chanh leo"],
     "Lime": ["chanh xanh"],
     "Dragon fruit": ["thanh long"],
-    "Edamame": ["đậu tương (hạt non)", "đậu tương hạt non", "đậu nành (hạt non)"],
-    "Baby corn": ["ngô ngọt (nguyên bắp)", "ngô ngọt"],
+    "Edamame": ["đậu tương (hạt non)", "đậu nành (hạt non)"],
+    "Baby corn": ["ngô ngọt", "ngô ngọt (nguyên bắp)"],
 }
 
-def norm(v):
-    return re.sub(r"\s+", " ", str(v or "").replace(" ", " ")).strip()
-
-def split_cells(line):
-    return [norm(x) for x in line.split("|")]
-
-def parse_mrl(cell):
-    s = norm(cell).replace(",", ".")
-    if not s or s in {"-", "—", "None"}:
-        return None
-    nums = re.findall(r"(\d+(?:\.\d+)?)", s)
-    if not nums:
-        return None
-    try:
-        return float(nums[-1])
-    except ValueError:
-        return None
-
-def clean_ingredient(cell):
-    s = norm(cell)
-    # Remove leading table annotation markers such as 6-(*), 27-PoP.
-    s = re.sub(r"^\d+-(?:\(.*?\)|[A-Za-z]+)\s*", "", s)
-    s = re.sub(r"^\d+\s+", "", s)
-    return s.strip()
-
-def find_target_columns(food_cells):
-    found = {}
-    for target, aliases in TARGETS.items():
-        for idx, cell in enumerate(food_cells):
-            low = cell.casefold()
-            if any(alias.casefold() in low for alias in aliases):
-                found[target] = idx
-                break
-    return found
-
-def fetch_pdf_text():
+def fetch_html(url):
     req = urllib.request.Request(
-        SOURCE_URL,
-        headers={"User-Agent": "AgriMRL-VN-Sync/2.0 (+https://agrimrl.onrender.com)"},
+        url,
+        headers={"User-Agent": "AgriMRL-VN-Sync/3.0 (+https://agrimrl.onrender.com)"},
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        raw = resp.read()
-    reader = PdfReader(io.BytesIO(raw))
-    return "\n".join(page.extract_text() or "" for page in reader.pages)
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        return resp.read().decode("utf-8", errors="replace")
 
-def parse_rows(text):
-    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+def norm(v):
+    return re.sub(r"\s+", " ", str(v or "").replace("\xa0", " ")).strip()
+
+def parse_mrl(raw):
+    s = norm(raw).replace(",", ".")
+    if not s or s in {"-", "—", "^"}:
+        return None
+    m = re.search(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", s)
+    return float(m.group(1)) if m else None
+
+def target_for_food(food):
+    low = norm(food).casefold()
+    for target, aliases in TARGETS.items():
+        if any(alias.casefold() in low for alias in aliases):
+            return target
+    return None
+
+def parse_rows(html):
+    soup = BeautifulSoup(html, "html.parser")
     records = []
-    current_mrl_line = None
-    food_cells = None
-    name_cells = None
+    all_ingredients = set()
 
-    for i, line in enumerate(lines):
-        if "| MRL" in line and "(mg/kg)" in line:
-            current_mrl_line = line
-            food_cells = None
-            name_cells = None
+    for table in soup.find_all("table"):
+        headers = [norm(x.get_text(" ", strip=True)).casefold() for x in table.find_all("th")]
+        if headers and not any("tên thuốc" in h for h in headers):
             continue
 
-        if current_mrl_line is None:
-            continue
+        current_name = None
+        for tr in table.find_all("tr"):
+            cells = [norm(x.get_text(" ", strip=True)) for x in tr.find_all(["td", "th"])]
+            if len(cells) < 7:
+                continue
+            name = cells[2]
+            if name and name != "^" and not name.casefold().startswith("tên thuốc"):
+                current_name = name
+                all_ingredients.add(name)
 
-        if " | | 2-Ghi chú Thực phẩm" in line or " |  | 2-Ghi chú Thực phẩm" in line:
-            food_cells = split_cells(line)
-            continue
+            if not current_name:
+                continue
 
-        if "| Tên thuốc BVTV" in line:
-            name_cells = split_cells(line)
-            continue
+            food = cells[5]
+            value = parse_mrl(cells[6])
+            target = target_for_food(food)
+            if target and value is not None:
+                records.append((target, current_name, value, food))
 
-        if food_cells is not None and name_cells is not None:
-            mrl_cells = split_cells(current_mrl_line)
-            # We have a complete table row once both food and pesticide names are present.
-            max_len = min(len(food_cells), len(name_cells), len(mrl_cells))
-            target_cols = find_target_columns(food_cells[:max_len])
-
-            for target, idx in target_cols.items():
-                ingredient = clean_ingredient(name_cells[idx] if idx < len(name_cells) else "")
-                value = parse_mrl(mrl_cells[idx] if idx < len(mrl_cells) else "")
-                if ingredient and value is not None:
-                    records.append((target, ingredient, value))
-
-            current_mrl_line = None
-            food_cells = None
-            name_cells = None
-
-    return records
+    return records, sorted(all_ingredients, key=str.casefold)
 
 def sync_vn_mrl():
     print(f"=== VN MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
-    text = fetch_pdf_text()
-    rows = parse_rows(text)
-    print(f"[VN-MRL] Parsed target MRL rows: {len(rows)}")
+    html = fetch_html(DATA_MIRROR_URL)
+    rows, master_names = parse_rows(html)
+    print(f"[VN-MRL] Parsed target rows: {len(rows)}; master ingredients: {len(master_names)}")
 
     conn = get_db_connection()
     ing_cache = {}
-    stats = {"parsed": len(rows), "updated": 0, "unchanged": 0, "skipped": 0}
+    stats = {"master": len(master_names), "parsed": len(rows), "updated": 0, "unchanged": 0, "skipped": 0}
 
     try:
         comm_map = get_commodity_map(conn)
@@ -133,11 +101,18 @@ def sync_vn_mrl():
             document_number=DOCUMENT_NUMBER,
             title="Thong tu 50/2016/TT-BYT - MRL thuoc BVTV trong thuc pham",
             effective_date="2017-07-01",
-            source_url=SOURCE_URL,
-            ai_summary_vi="MRL Viet Nam theo Phu luc Thong tu 50/2016/TT-BYT, don vi mg/kg.",
+            source_url=OFFICIAL_SOURCE_URL,
+            ai_summary_vi="MRL Viet Nam theo Phu luc Thong tu 50/2016/TT-BYT; dữ liệu được trích từ bản HTML đối chiếu của toàn văn văn bản.",
         )
 
-        for target, ingredient, value in rows:
+        # Build the VN master list first, even when an ingredient has no MRL
+        # for one of the eight AgriMRL commodities.
+        for name in master_names:
+            get_or_create_ingredient(conn, name, ing_cache=ing_cache)
+
+        conn.commit()
+
+        for target, ingredient, value, food in rows:
             comm = comm_map.get(target.lower())
             if not comm:
                 stats["skipped"] += 1
@@ -156,7 +131,7 @@ def sync_vn_mrl():
                 valid_from="2017-07-01",
                 document_id=doc_id,
                 residue_definition=ingredient,
-                footnotes=f"TT 50/2016/TT-BYT; food={target}",
+                footnotes=f"TT 50/2016/TT-BYT; food={food}",
             )
             if result == "updated":
                 stats["updated"] += 1
