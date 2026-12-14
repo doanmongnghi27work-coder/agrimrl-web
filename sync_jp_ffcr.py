@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 
 from db_helper import get_db_connection, get_commodity_map, get_or_create_document, get_or_create_ingredient, upsert_mrl_record
 
-FFCR_ROOT = "https://db.ffcr.or.jp/front/food_group_comp"
+FFCR_ROOT = "https://db.ffcr.or.jp/front/?lng=en"
 TARGETS = {
     "Mango": ["Mango", "mango"],
     "Dragon fruit": ["Dragon fruit", "dragon fruit"],
