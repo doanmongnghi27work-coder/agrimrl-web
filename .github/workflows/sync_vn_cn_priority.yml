@@ -1,0 +1,69 @@
+name: Priority VN CN Market Sync
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: agrimrl-vn-cn-priority
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Sync Vietnam MRL
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_vn_regulation.py
+
+      - name: Sync China GB 2763-2026
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_cn_gb2763.py
+
+      - name: Fill market default MRLs
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_market_defaults.py
+
+      - name: Verify VN/CN coverage
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os, psycopg2
+          conn = psycopg2.connect(os.environ["DATABASE_URL"])
+          try:
+              with conn.cursor() as cur:
+                  cur.execute("""
+                      SELECT market_code,
+                             COUNT(DISTINCT ingredient_id) AS ingredients_with_mrl,
+                             COUNT(*) FILTER (WHERE status = 'active') AS active_records
+                      FROM mrl_records
+                      WHERE market_code IN ('VN','CN')
+                      GROUP BY market_code
+                      ORDER BY market_code;
+                  """)
+                  for row in cur.fetchall():
+                      print(f"[COVERAGE] {row[0]} ingredients={row[1]} active_records={row[2]}")
+          finally:
+              conn.close()
+          PY
