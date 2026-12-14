@@ -11,10 +11,9 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
 # Giu nguyen chuoi ket noi Neon PostgreSQL cua ban tai day:
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://neondb_owner:npg_ngheM5LT6WVS@ep-icy-grass-binj8ros-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-)
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if not DATABASE_URL:
+    raise RuntimeError("Missing DATABASE_URL environment variable.")
 
 app = FastAPI(title="AgriMRL API", version="2.5.0")
 
@@ -145,6 +144,32 @@ async def get_stats(response: Response):
             return cur.fetchone()
 
 
+@app.get("/api/v1/market-sources")
+async def get_market_sources(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=300"
+    sources = {
+        "EU": {"name": "EU Pesticides Database", "url": "https://food.ec.europa.eu/plants/pesticides/eu-pesticides-database_en"},
+        "US": {"name": "US eCFR 40 CFR Part 180", "url": "https://www.ecfr.gov/current/title-40/chapter-I/subchapter-E/part-180"},
+        "JP": {"name": "Japan Food Chemical Research Foundation", "url": "https://www.ffcr.or.jp/en/zanryu/"},
+        "KR": {"name": "MFDS Food Code / Pesticide MRL", "url": "https://www.foodsafetykorea.go.kr/residue/prd/mrls/list.do"},
+        "VN": {"name": "Vietnam Ministry of Health MRL", "url": "https://congbao.chinhphu.vn/tai-ve-van-ban-so-50-2016-tt-byt-22705-17020?format=pdf#page=1"},
+        "CN": {"name": "GB 2763-2026", "url": "https://www.aqsc.agri.cn/zlbz/bzgg/202602/P020260225608246362644.pdf"},
+        "CODEX": {"name": "Codex Pesticide Database", "url": "https://www.fao.org/fao-who-codexalimentarius/codex-texts/dbs/pestres/en/"},
+    }
+    with db_session() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT market_code, MAX(COALESCE(effective_date, published_date))::text AS latest_document_date
+                FROM regulatory_documents
+                WHERE market_code = ANY(%s)
+                GROUP BY market_code;
+            """, (list(sources.keys()),))
+            latest = {r["market_code"]: r["latest_document_date"] for r in cur.fetchall()}
+    for code, item in sources.items():
+        item["latest_document_date"] = latest.get(code)
+    return {"items": sources}
+
+
 @app.get("/api/v1/commodities")
 async def list_commodities(response: Response):
     response.headers["Cache-Control"] = "public, max-age=300"
@@ -182,63 +207,70 @@ async def list_regulatory_documents(
                 ing = cur.fetchone()
 
                 if ing:
-                    kw = f"%{ing['standard_name_en']}%"
-                    # 1. Van ban sap cong bo cua RIENG hop chat nay
+                    kw = f"%{ing['standard_name_en']}%"                    # 1. Van ban sap cong bo cua RIENG hop chat nay
                     cur.execute("""
-                        SELECT
-                            rd.document_id::text AS document_id,
-                            rd.market_code,
-                            rd.document_number,
-                            rd.title,
-                            rd.published_date::text AS published_date,
-                            rd.effective_date::text AS effective_date,
-                            rd.source_url,
-                            rd.ai_summary_vi
-                        FROM regulatory_documents rd
-                        WHERE rd.market_code = ANY(%s)
-                          AND rd.effective_date > CURRENT_DATE
-                          AND (
-                              EXISTS (
-                                  SELECT 1 FROM mrl_records mr
-                                  WHERE mr.established_by_doc_id = rd.document_id
-                                    AND mr.ingredient_id::text = %s
-                                    AND mr.market_code = ANY(%s)
-                                    AND mr.status = 'upcoming'
+                        SELECT *
+                        FROM (
+                            SELECT DISTINCT ON (rd.document_id)
+                                rd.document_id::text AS document_id,
+                                rd.market_code,
+                                rd.document_number,
+                                rd.title,
+                                rd.published_date::text AS published_date,
+                                rd.effective_date::text AS effective_date,
+                                rd.source_url,
+                                rd.ai_summary_vi
+                            FROM regulatory_documents rd
+                            WHERE rd.market_code = ANY(%s)
+                              AND rd.effective_date > CURRENT_DATE
+                              AND (
+                                  EXISTS (
+                                      SELECT 1 FROM mrl_records mr
+                                      WHERE mr.established_by_doc_id = rd.document_id
+                                        AND mr.ingredient_id::text = %s
+                                        AND mr.market_code = ANY(%s)
+                                        AND mr.status = 'upcoming'
+                                  )
+                                  OR rd.title ILIKE %s
+                                  OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                               )
-                              OR rd.title ILIKE %s
-                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
-                          )
-                        ORDER BY rd.effective_date ASC, rd.market_code ASC;
-                    """, (market_list, ing["ingredient_id"], market_list, kw, kw))
-                    upcoming_docs = cur.fetchall()
-
-                    # 2. Van ban hien hanh quy dinh RIENG hop chat nay
+                            ORDER BY rd.document_id, rd.effective_date ASC, rd.market_code ASC
+                        ) d
+                        ORDER BY d.effective_date ASC NULLS LAST, d.market_code ASC, d.document_number ASC
+                        LIMIT %s;
+                    """, (market_list, ing["ingredient_id"], market_list, kw, kw, document_limit))
+                    upcoming_docs = cur.fetchall()                    # 2. Van ban hien hanh quy dinh RIENG hop chat nay
                     cur.execute("""
-                        SELECT
-                            rd.document_id::text AS document_id,
-                            rd.market_code,
-                            rd.document_number,
-                            rd.title,
-                            rd.published_date::text AS published_date,
-                            rd.effective_date::text AS effective_date,
-                            rd.source_url,
-                            rd.ai_summary_vi
-                        FROM regulatory_documents rd
-                        WHERE rd.market_code = ANY(%s)
-                          AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
-                          AND (
-                              EXISTS (
-                                  SELECT 1 FROM mrl_records mr
-                                  WHERE mr.established_by_doc_id = rd.document_id
-                                    AND mr.ingredient_id::text = %s
-                                    AND mr.market_code = ANY(%s)
-                                    AND mr.status = 'active'
+                        SELECT *
+                        FROM (
+                            SELECT DISTINCT ON (rd.document_id)
+                                rd.document_id::text AS document_id,
+                                rd.market_code,
+                                rd.document_number,
+                                rd.title,
+                                rd.published_date::text AS published_date,
+                                rd.effective_date::text AS effective_date,
+                                rd.source_url,
+                                rd.ai_summary_vi
+                            FROM regulatory_documents rd
+                            WHERE rd.market_code = ANY(%s)
+                              AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                              AND (
+                                  EXISTS (
+                                      SELECT 1 FROM mrl_records mr
+                                      WHERE mr.established_by_doc_id = rd.document_id
+                                        AND mr.ingredient_id::text = %s
+                                        AND mr.market_code = ANY(%s)
+                                        AND mr.status = 'active'
+                                  )
+                                  OR rd.title ILIKE %s
+                                  OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                               )
-                              OR rd.title ILIKE %s
-                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
-                          )
-                        ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
-                    """, (market_list, ing["ingredient_id"], market_list, kw, kw))
+                            ORDER BY rd.document_id, rd.effective_date DESC NULLS LAST, rd.market_code ASC
+                        ) d
+                        ORDER BY d.market_code ASC, d.effective_date DESC NULLS LAST, d.document_number ASC
+                        LIMIT %s;
+                    """, (market_list, ing["ingredient_id"], market_list, kw, kw, document_limit))
                     active_docs = cur.fetchall()
 
             elif commodity_id:
@@ -251,60 +283,67 @@ async def list_regulatory_documents(
 
                 if comm:
                     kw_en = f"%{comm['name_en']}%"
-                    kw_vi = f"%{comm['name_vi']}%"
-                    # 1. Van ban sap cong bo lien quan den nong san dang chon
+                    kw_vi = f"%{comm['name_vi']}%"                    # 1. Van ban sap cong bo lien quan den nong san dang chon
                     cur.execute("""
-                        SELECT
-                            rd.document_id::text AS document_id,
-                            rd.market_code,
-                            rd.document_number,
-                            rd.title,
-                            rd.published_date::text AS published_date,
-                            rd.effective_date::text AS effective_date,
-                            rd.source_url,
-                            rd.ai_summary_vi
-                        FROM regulatory_documents rd
-                        WHERE rd.market_code = ANY(%s)
-                          AND rd.effective_date > CURRENT_DATE
-                          AND (
-                              EXISTS (
+                        SELECT *
+                        FROM (
+                            SELECT DISTINCT ON (rd.document_id)
+                                rd.document_id::text AS document_id,
+                                rd.market_code,
+                                rd.document_number,
+                                rd.title,
+                                rd.published_date::text AS published_date,
+                                rd.effective_date::text AS effective_date,
+                                rd.source_url,
+                                rd.ai_summary_vi
+                            FROM regulatory_documents rd
+                            WHERE rd.market_code = ANY(%s)
+                              AND rd.effective_date > CURRENT_DATE
+                              AND (
+                                  EXISTS (
+                                      SELECT 1 FROM mrl_records mr
+                                      WHERE mr.established_by_doc_id = rd.document_id
+                                        AND mr.commodity_id::text = %s
+                                        AND mr.market_code = ANY(%s)
+                                        AND mr.status = 'upcoming'
+                                  )
+                                  OR rd.title ILIKE %s
+                                  OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
+                                  OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
+                              )
+                            ORDER BY rd.document_id, rd.effective_date ASC, rd.market_code ASC
+                        ) d
+                        ORDER BY d.effective_date ASC NULLS LAST, d.market_code ASC, d.document_number ASC
+                        LIMIT %s;
+                    """, (market_list, commodity_id, market_list, kw_en, kw_en, kw_vi, document_limit))
+                    upcoming_docs = cur.fetchall()                    # 2. Van ban hien hanh ap dung cho nong san dang chon
+                    cur.execute("""
+                        SELECT *
+                        FROM (
+                            SELECT DISTINCT ON (rd.document_id)
+                                rd.document_id::text AS document_id,
+                                rd.market_code,
+                                rd.document_number,
+                                rd.title,
+                                rd.published_date::text AS published_date,
+                                rd.effective_date::text AS effective_date,
+                                rd.source_url,
+                                rd.ai_summary_vi
+                            FROM regulatory_documents rd
+                            WHERE rd.market_code = ANY(%s)
+                              AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                              AND EXISTS (
                                   SELECT 1 FROM mrl_records mr
                                   WHERE mr.established_by_doc_id = rd.document_id
                                     AND mr.commodity_id::text = %s
                                     AND mr.market_code = ANY(%s)
-                                    AND mr.status = 'upcoming'
+                                    AND mr.status = 'active'
                               )
-                              OR rd.title ILIKE %s
-                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
-                              OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
-                          )
-                        ORDER BY rd.effective_date ASC, rd.market_code ASC;
-                    """, (market_list, commodity_id, market_list, kw_en, kw_en, kw_vi))
-                    upcoming_docs = cur.fetchall()
-
-                    # 2. Van ban hien hanh ap dung cho nong san dang chon
-                    cur.execute("""
-                        SELECT
-                            rd.document_id::text AS document_id,
-                            rd.market_code,
-                            rd.document_number,
-                            rd.title,
-                            rd.published_date::text AS published_date,
-                            rd.effective_date::text AS effective_date,
-                            rd.source_url,
-                            rd.ai_summary_vi
-                        FROM regulatory_documents rd
-                        WHERE rd.market_code = ANY(%s)
-                          AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
-                          AND EXISTS (
-                              SELECT 1 FROM mrl_records mr
-                              WHERE mr.established_by_doc_id = rd.document_id
-                                AND mr.commodity_id::text = %s
-                                AND mr.market_code = ANY(%s)
-                                AND mr.status = 'active'
-                          )
-                        ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
-                    """, (market_list, commodity_id, market_list))
+                            ORDER BY rd.document_id, rd.effective_date DESC NULLS LAST, rd.market_code ASC
+                        ) d
+                        ORDER BY d.market_code ASC, d.effective_date DESC NULLS LAST, d.document_number ASC
+                        LIMIT %s;
+                    """, (market_list, commodity_id, market_list, document_limit))
                     active_docs = cur.fetchall()
 
             return {
