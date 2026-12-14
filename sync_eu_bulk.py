@@ -255,48 +255,38 @@ def sync_eu_bulk():
     if rows:
         print(f"[EU-BULK] Dataset columns: {list(rows[0].keys())}")
 
-    conn = get_db_connection()
-    ing_cache = {}
-    doc_cache = {}
-    stats = {"updated": 0, "upcoming": 0, "unchanged": 0, "skipped": 0}
+    # The official export contains >500k rows. The application only tracks eight
+    # target commodities, so reduce and deduplicate before opening PostgreSQL.
+    candidates = {}
     today_str = datetime.utcnow().strftime("%Y-%m-%d")
 
-    try:
-        comm_map = get_commodity_map(conn)
+    for row in rows:
+        target_comm, prod_code = resolve_target_commodity(row)
+        if not target_comm:
+            continue
 
-        for idx, row in enumerate(rows, start=1):
-            target_comm, prod_code = resolve_target_commodity(row)
-            if not target_comm:
-                stats["skipped"] += 1
-                continue
-
-            comm_obj = comm_map.get(target_comm.lower())
-            if not comm_obj:
-                stats["skipped"] += 1
-                continue
-
-            subst_name = get_field(
+        subst_name = get_field(
+            row,
+            [
+                "Pesticide residue",
+                "pesticide_residue_name",
+                "Active substance",
+                "Substance",
+                "Pesticide",
+                "Pesticide name",
+                "Pesticide residue name",
+            ],
+        ).strip()
+        if not subst_name:
+            subst_name = find_text_field(
                 row,
-                [
-                    "Pesticide residue",
-                    "pesticide_residue_name",
-                    "Active substance",
-                    "Substance",
-                    "Pesticide",
-                    "Pesticide name",
-                    "Pesticide residue name",
-                ],
+                ["pesticide residue", "active substance", "substance", "pesticide"],
             ).strip()
-            if not subst_name:
-                subst_name = find_text_field(
-                    row,
-                    ["pesticide residue", "active substance", "substance", "pesticide"],
-                ).strip()
-            if not subst_name:
-                stats["skipped"] += 1
-                continue
+        if not subst_name:
+            continue
 
-            mrl_raw = get_field(
+        parsed = parse_eu_mrl_string(
+            get_field(
                 row,
                 [
                     "MRL (mg/kg)",
@@ -308,12 +298,49 @@ def sync_eu_bulk():
                     "Value",
                 ],
             )
-            parsed = parse_eu_mrl_string(mrl_raw)
-            if not parsed:
+        )
+        if not parsed:
+            continue
+
+        eff_date = (
+            get_field(row, ["Application Date", "application_date", "Effective date", "effective_date"])
+            or ""
+        ).strip()[:10]
+
+        key = (target_comm.lower(), subst_name.lower())
+        old = candidates.get(key)
+        # Keep the newest application/effective date for the commodity + substance
+        # pair because the UI stores one current MRL per market/commodity.
+        if old is None or eff_date >= old["eff_date"]:
+            candidates[key] = {
+                "target_comm": target_comm,
+                "prod_code": prod_code,
+                "subst_name": subst_name,
+                "mrl": parsed,
+                "row": row,
+                "eff_date": eff_date,
+            }
+
+    print(f"[EU-BULK] Target rows after filtering/deduplication: {len(candidates)}")
+
+    conn = get_db_connection()
+    ing_cache = {}
+    doc_cache = {}
+    stats = {"candidate_rows": len(candidates), "updated": 0, "upcoming": 0, "unchanged": 0, "skipped": 0}
+
+    try:
+        comm_map = get_commodity_map(conn)
+
+        for idx, item in enumerate(candidates.values(), start=1):
+            target_comm = item["target_comm"]
+            comm_obj = comm_map.get(target_comm.lower())
+            if not comm_obj:
                 stats["skipped"] += 1
                 continue
 
-            mrl_val, is_lod, is_default = parsed
+            subst_name = item["subst_name"]
+            mrl_val, is_lod, is_default = item["mrl"]
+            row = item["row"]
             ing_id = get_or_create_ingredient(conn, subst_name, ing_cache=ing_cache)
             if not ing_id:
                 stats["skipped"] += 1
@@ -334,25 +361,32 @@ def sync_eu_bulk():
 
             status = "upcoming" if (eff_date and eff_date > today_str) else "active"
             footnote_text = (
-                f"EU Annex I ({prod_code}) - Mac dinh 0.01* theo Dieu 18(1)(b) Reg. 396/2005"
+                f"EU Annex I ({item['prod_code']}) - Mac dinh 0.01* theo Dieu 18(1)(b) Reg. 396/2005"
                 if is_default
-                else f"EU Annex I ({prod_code}) - {doc_num}"
+                else f"EU Annex I ({item['prod_code']}) - {doc_num}"
             )
 
-            res = upsert_mrl_record(
-                conn=conn,
-                ingredient_id=ing_id,
-                commodity_id=comm_obj["commodity_id"],
-                market_code="EU",
-                mrl_value=mrl_val,
-                is_lod=is_lod,
-                is_default_mrl=is_default,
-                status=status,
-                valid_from=eff_date,
-                document_id=doc_id,
-                residue_definition=subst_name,
-                footnotes=footnote_text,
-            )
+            try:
+                res = upsert_mrl_record(
+                    conn=conn,
+                    ingredient_id=ing_id,
+                    commodity_id=comm_obj["commodity_id"],
+                    market_code="EU",
+                    mrl_value=mrl_val,
+                    is_lod=is_lod,
+                    is_default_mrl=is_default,
+                    status=status,
+                    valid_from=eff_date,
+                    document_id=doc_id,
+                    residue_definition=subst_name,
+                    footnotes=footnote_text,
+                )
+            except Exception as exc:
+                print(f"[EU-BULK] Row {idx} failed for {subst_name}/{target_comm}: {exc}")
+                conn.rollback()
+                stats["skipped"] += 1
+                continue
+
             if res == "updated":
                 stats["updated"] += 1
             elif res == "upcoming_saved":
@@ -360,14 +394,15 @@ def sync_eu_bulk():
             else:
                 stats["unchanged"] += 1
 
-            if idx % 2000 == 0:
+            if idx % 250 == 0:
                 conn.commit()
-                print(f"[EU-BULK] Processed {idx} rows... {stats}")
+                print(f"[EU-BULK] Processed {idx}/{len(candidates)}... {stats}")
 
         conn.commit()
         print(f"=== Module 1 Finished: {stats} ===")
     finally:
         conn.close()
+
 
 
 if __name__ == "__main__":
