@@ -1,9 +1,13 @@
+from contextlib import contextmanager
 import os
+import threading
 from typing import Optional
 import psycopg2
+from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
 # Giu nguyen chuoi ket noi Neon PostgreSQL cua ban tai day:
@@ -12,19 +16,91 @@ DATABASE_URL = os.environ.get(
     "postgresql://neondb_owner:npg_ngheM5LT6WVS@ep-icy-grass-binj8ros-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
 )
 
-app = FastAPI(title="AgriMRL API", version="2.4.0")
+app = FastAPI(title="AgriMRL API", version="2.5.0")
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "OPTIONS"],
     allow_headers=["*"],
 )
 
+_pool_lock = threading.Lock()
+_db_pool: Optional[pool.ThreadedConnectionPool] = None
+
+
+def _get_pool() -> pool.ThreadedConnectionPool:
+    global _db_pool
+    if _db_pool is None:
+        with _pool_lock:
+            if _db_pool is None:
+                _db_pool = pool.ThreadedConnectionPool(
+                    minconn=1,
+                    maxconn=10,
+                    dsn=DATABASE_URL,
+                    cursor_factory=RealDictCursor,
+                    connect_timeout=10,
+                )
+    return _db_pool
+
 
 def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    """Borrow a live connection from the pool, or open a fallback connection if needed."""
+    conn, _ = _acquire_conn()
+    return conn
+
+
+def _acquire_conn():
+    db_pool = _get_pool()
+    conn = db_pool.getconn()
+    try:
+        if conn.closed:
+            raise psycopg2.OperationalError("Closed connection")
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+        conn.commit()
+        return conn, True
+    except Exception:
+        try:
+            db_pool.putconn(conn, close=True)
+        except Exception:
+            pass
+        fallback = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor, connect_timeout=10)
+        return fallback, False
+
+
+@contextmanager
+def db_session():
+    """Context manager that safely returns or closes pooled DB connections."""
+    conn, from_pool = _acquire_conn()
+    db_pool = _get_pool()
+    broken = False
+    try:
+        yield conn
+        if not conn.closed:
+            conn.commit()
+    except Exception:
+        broken = True
+        try:
+            if not conn.closed:
+                conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            if from_pool:
+                db_pool.putconn(conn, close=broken or bool(conn.closed))
+            elif not conn.closed:
+                conn.close()
+        except Exception:
+            try:
+                if not conn.closed:
+                    conn.close()
+            except Exception:
+                pass
 
 
 @app.get("/")
@@ -39,10 +115,40 @@ async def serve_frontend():
     )
 
 
-@app.get("/api/v1/commodities")
-async def list_commodities():
-    conn = get_db()
+@app.get("/health")
+async def health_check():
     try:
+        with db_session() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 AS ok;")
+                cur.fetchone()
+        return {"status": "ok", "db": "connected"}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
+
+
+@app.get("/api/v1/stats")
+async def get_stats(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=120"
+    with db_session() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    (SELECT COUNT(*) FROM active_ingredients) AS ingredients_count,
+                    (SELECT COUNT(*) FROM commodities) AS commodities_count,
+                    (SELECT COUNT(*) FROM markets) AS markets_count,
+                    (SELECT COUNT(*) FROM mrl_records WHERE status = 'active') AS active_records_count,
+                    (SELECT COUNT(*) FROM mrl_records WHERE status = 'upcoming') AS upcoming_records_count,
+                    (SELECT COUNT(*) FROM regulatory_documents) AS documents_count,
+                    (SELECT MAX(COALESCE(effective_date, published_date))::text FROM regulatory_documents) AS latest_document_date;
+            """)
+            return cur.fetchone()
+
+
+@app.get("/api/v1/commodities")
+async def list_commodities(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=300"
+    with db_session() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
@@ -50,8 +156,6 @@ async def list_commodities():
                 ORDER BY name_vi ASC;
             """)
             return {"items": cur.fetchall()}
-    finally:
-        conn.close()
 
 
 @app.get("/api/v1/documents")
@@ -64,8 +168,7 @@ async def list_regulatory_documents(
     if not market_list:
         market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
 
-    conn = get_db()
-    try:
+    with db_session() as conn:
         with conn.cursor() as cur:
             upcoming_docs = []
             active_docs = []
@@ -80,9 +183,9 @@ async def list_regulatory_documents(
 
                 if ing:
                     kw = f"%{ing['standard_name_en']}%"
-                    # 1. Chi lay van ban sap cong bo cua RIENG hop chat nay
+                    # 1. Van ban sap cong bo cua RIENG hop chat nay
                     cur.execute("""
-                        SELECT DISTINCT
+                        SELECT
                             rd.document_id::text AS document_id,
                             rd.market_code,
                             rd.document_number,
@@ -92,21 +195,26 @@ async def list_regulatory_documents(
                             rd.source_url,
                             rd.ai_summary_vi
                         FROM regulatory_documents rd
-                        LEFT JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
                         WHERE rd.market_code = ANY(%s)
                           AND rd.effective_date > CURRENT_DATE
                           AND (
-                              mr.ingredient_id::text = %s
+                              EXISTS (
+                                  SELECT 1 FROM mrl_records mr
+                                  WHERE mr.established_by_doc_id = rd.document_id
+                                    AND mr.ingredient_id::text = %s
+                                    AND mr.market_code = ANY(%s)
+                                    AND mr.status = 'upcoming'
+                              )
                               OR rd.title ILIKE %s
                               OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                           )
                         ORDER BY rd.effective_date ASC, rd.market_code ASC;
-                    """, (market_list, ing["ingredient_id"], kw, kw))
+                    """, (market_list, ing["ingredient_id"], market_list, kw, kw))
                     upcoming_docs = cur.fetchall()
 
-                    # 2. Chi lay van ban hien hanh quy dinh RIENG hop chat nay
+                    # 2. Van ban hien hanh quy dinh RIENG hop chat nay
                     cur.execute("""
-                        SELECT DISTINCT
+                        SELECT
                             rd.document_id::text AS document_id,
                             rd.market_code,
                             rd.document_number,
@@ -116,16 +224,21 @@ async def list_regulatory_documents(
                             rd.source_url,
                             rd.ai_summary_vi
                         FROM regulatory_documents rd
-                        LEFT JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
                         WHERE rd.market_code = ANY(%s)
                           AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
                           AND (
-                              mr.ingredient_id::text = %s
+                              EXISTS (
+                                  SELECT 1 FROM mrl_records mr
+                                  WHERE mr.established_by_doc_id = rd.document_id
+                                    AND mr.ingredient_id::text = %s
+                                    AND mr.market_code = ANY(%s)
+                                    AND mr.status = 'active'
+                              )
                               OR rd.title ILIKE %s
                               OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                           )
                         ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
-                    """, (market_list, ing["ingredient_id"], kw, kw))
+                    """, (market_list, ing["ingredient_id"], market_list, kw, kw))
                     active_docs = cur.fetchall()
 
             elif commodity_id:
@@ -141,7 +254,7 @@ async def list_regulatory_documents(
                     kw_vi = f"%{comm['name_vi']}%"
                     # 1. Van ban sap cong bo lien quan den nong san dang chon
                     cur.execute("""
-                        SELECT DISTINCT
+                        SELECT
                             rd.document_id::text AS document_id,
                             rd.market_code,
                             rd.document_number,
@@ -151,22 +264,27 @@ async def list_regulatory_documents(
                             rd.source_url,
                             rd.ai_summary_vi
                         FROM regulatory_documents rd
-                        LEFT JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
                         WHERE rd.market_code = ANY(%s)
                           AND rd.effective_date > CURRENT_DATE
                           AND (
-                              mr.commodity_id::text = %s
+                              EXISTS (
+                                  SELECT 1 FROM mrl_records mr
+                                  WHERE mr.established_by_doc_id = rd.document_id
+                                    AND mr.commodity_id::text = %s
+                                    AND mr.market_code = ANY(%s)
+                                    AND mr.status = 'upcoming'
+                              )
                               OR rd.title ILIKE %s
                               OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                               OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                           )
                         ORDER BY rd.effective_date ASC, rd.market_code ASC;
-                    """, (market_list, commodity_id, kw_en, kw_en, kw_vi))
+                    """, (market_list, commodity_id, market_list, kw_en, kw_en, kw_vi))
                     upcoming_docs = cur.fetchall()
 
                     # 2. Van ban hien hanh ap dung cho nong san dang chon
                     cur.execute("""
-                        SELECT DISTINCT
+                        SELECT
                             rd.document_id::text AS document_id,
                             rd.market_code,
                             rd.document_number,
@@ -176,29 +294,34 @@ async def list_regulatory_documents(
                             rd.source_url,
                             rd.ai_summary_vi
                         FROM regulatory_documents rd
-                        JOIN mrl_records mr ON mr.established_by_doc_id = rd.document_id
-                        WHERE mr.commodity_id::text = %s
-                          AND mr.market_code = ANY(%s)
+                        WHERE rd.market_code = ANY(%s)
                           AND (rd.effective_date IS NULL OR rd.effective_date <= CURRENT_DATE)
+                          AND EXISTS (
+                              SELECT 1 FROM mrl_records mr
+                              WHERE mr.established_by_doc_id = rd.document_id
+                                AND mr.commodity_id::text = %s
+                                AND mr.market_code = ANY(%s)
+                                AND mr.status = 'active'
+                          )
                         ORDER BY rd.market_code ASC, rd.effective_date DESC NULLS LAST;
-                    """, (commodity_id, market_list))
+                    """, (market_list, commodity_id, market_list))
                     active_docs = cur.fetchall()
 
             return {
                 "upcoming": upcoming_docs,
                 "active": active_docs,
             }
-    finally:
-        conn.close()
 
 
 @app.get("/api/v1/ingredients/search")
 async def search_ingredients(
+    response: Response,
     q: Optional[str] = Query(default="", description="Tu khoa tim kiem"),
     limit: int = Query(default=1500, ge=1, le=3000),
 ):
-    conn = get_db()
-    try:
+    if not (q or "").strip():
+        response.headers["Cache-Control"] = "public, max-age=120"
+    with db_session() as conn:
         with conn.cursor() as cur:
             keyword = f"%{(q or '').strip()}%"
             cur.execute("""
@@ -223,8 +346,6 @@ async def search_ingredients(
             """, (keyword, keyword, keyword, limit))
             rows = cur.fetchall()
             return {"total": len(rows), "items": rows}
-    finally:
-        conn.close()
 
 
 def build_cell_payload(records_for_cell, row_key, m_code):
@@ -238,7 +359,7 @@ def build_cell_payload(records_for_cell, row_key, m_code):
             active_rec = r
         elif st == "upcoming" and upcoming_rec is None:
             upcoming_rec = r
-        elif st not in ("active", "upcoming") and previous_rec is None:
+        elif st in ("superseded", "revoked", "historical") and previous_rec is None:
             previous_rec = r
 
     base = active_rec or upcoming_rec or previous_rec
@@ -255,6 +376,9 @@ def build_cell_payload(records_for_cell, row_key, m_code):
         "upcoming_is_lod": bool(upcoming_rec["is_lod"]) if upcoming_rec else False,
         "upcoming_effective_date": str(upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) if upcoming_rec and (upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) else None,
         "upcoming_doc_number": upcoming_rec["document_number"] if upcoming_rec else None,
+        "upcoming_doc_title": upcoming_rec["document_title"] if upcoming_rec else None,
+        "upcoming_doc_url": upcoming_rec["source_url"] if upcoming_rec else None,
+        "upcoming_summary_vi": upcoming_rec["ai_summary_vi"] if upcoming_rec else None,
         "unit": "mg/kg",
         "is_lod": bool(base["is_lod"]),
         "is_default_mrl": bool(base["is_default_mrl"]),
@@ -280,8 +404,7 @@ async def get_ingredient_matrix(
     if not market_list:
         market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
 
-    conn = get_db()
-    try:
+    with db_session() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT ingredient_id::text AS ingredient_id, slug, cas_number, standard_name_en, is_banned_in_vn
@@ -348,8 +471,6 @@ async def get_ingredient_matrix(
                 "selected_markets": market_list,
                 "matrix": matrix_rows,
             }
-    finally:
-        conn.close()
 
 
 @app.get("/api/v1/commodities/{commodity_id}/matrix")
@@ -363,8 +484,7 @@ async def get_commodity_matrix(
     if not market_list:
         market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
 
-    conn = get_db()
-    try:
+    with db_session() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
@@ -437,5 +557,3 @@ async def get_commodity_matrix(
                 "total_ingredients": len(rows),
                 "rows": rows,
             }
-    finally:
-        conn.close()
