@@ -35,4 +35,5 @@ jobs:
           python sync_kr_mfds.py || true
           python sync_jp_ffcr.py || true
           python sync_vn_regulation.py || true
+          python sync_market_masters.py || true
           python sync_market_defaults.py
