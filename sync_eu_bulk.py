@@ -28,8 +28,8 @@ EU_ANNEX_I_CODE_TO_COMMODITY = {
 
 # Cac endpoint xuat du lieu MRL cong khai cua EU Pesticides Database
 EU_MRL_EXPORT_URLS = [
+    "https://api.datalake.sante.service.ec.europa.eu/sante/pesticides/pesticide-residues-mrls-download?language_code=EN&format=json&api-version=v3.0",
     "https://ec.europa.eu/food/plant/pesticides/eu-pesticides-database/start/screen/mrls/download?format=csv",
-    "https://api.datalake.sante.service.ec.europa.eu/eupesticides/mrls/export?format=csv",
 ]
 
 
@@ -69,7 +69,7 @@ EU_COMMODITY_ALIASES = {
 
 
 def resolve_target_commodity(row: dict):
-    code_raw = get_field(row, ["Product code", "Code number", "Product_Code", "Product code number", "Annex I code"])
+    code_raw = get_field(row, ["Product code", "product_code", "Code number", "Product_Code", "Product code number", "Annex I code"])
     digits = re.sub(r"\D", "", str(code_raw or ""))
     if digits:
         prod_code = digits.zfill(7)
@@ -81,7 +81,8 @@ def resolve_target_commodity(row: dict):
         filter(
             None,
             [
-                find_text_field(row, ["product name", "product"]),
+                get_field(row, ["product_name", "Product name", "product"]),
+
                 find_text_field(row, ["commodity"]),
                 find_text_field(row, ["food"]),
                 find_text_field(row, ["crop"]),
@@ -121,7 +122,7 @@ def parse_eu_mrl_string(raw_val: str):
 
 
 def fetch_eu_csv_rows():
-    """Tai file CSV (hoac ZIP chua CSV) tu EU Pesticides Database hoac doc tu file local EU_CSV_PATH neu co."""
+    """Tai MRL tu EU DataLake API v3.0 (NDJSON), fallback legacy endpoint."""
     local_path = os.environ.get("EU_CSV_PATH", "").strip()
     if local_path and os.path.exists(local_path):
         print(f"[EU-BULK] Reading local EU export file: {local_path}")
@@ -130,24 +131,62 @@ def fetch_eu_csv_rows():
         return decode_csv_or_zip(raw_bytes)
 
     headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; AgriMRL-Sync/1.0)",
-        "Accept": "text/csv,application/zip,application/octet-stream,*/*",
+        "User-Agent": "AgriMRL-Sync/2.0 (+https://agrimrl.onrender.com)",
+        "Accept": "application/x-ndjson,application/json,text/csv,application/zip,*/*",
+        "Accept-Encoding": "gzip, deflate",
     }
-    last_err = None
-    for url in EU_MRL_EXPORT_URLS:
-        try:
-            print(f"[EU-BULK] Downloading official EU MRL dataset from: {url}")
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                raw_bytes = resp.read()
-            rows = decode_csv_or_zip(raw_bytes)
-            if rows:
-                return rows
-        except Exception as exc:
-            last_err = exc
-            print(f"[EU-BULK] Endpoint fallback ({url}): {exc}")
 
-    raise RuntimeError(f"Could not download EU MRL dataset automatically. Last error: {last_err}")
+    last_err = None
+
+    # Prefer the current official DataLake API. It is an NDJSON stream.
+    api_url = EU_MRL_EXPORT_URLS[0]
+    try:
+        print(f"[EU-BULK] Streaming official EU DataLake API v3.0: {api_url}")
+        req = urllib.request.Request(api_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            content_type = (resp.headers.get("Content-Type") or "").lower()
+            rows = []
+            for raw_line in resp:
+                line = raw_line.decode("utf-8-sig", errors="replace").strip()
+                if not line:
+                    continue
+                # Never parse an HTML error page as CSV data.
+                if line.lower().startswith("<!doctype") or line.lower().startswith("<html"):
+                    raise RuntimeError("EU DataLake returned HTML instead of data")
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict):
+                    rows.append(obj)
+                elif isinstance(obj, list):
+                    rows.extend(x for x in obj if isinstance(x, dict))
+
+        if rows:
+            print(f"[EU-BULK] Loaded {len(rows)} NDJSON rows from official DataLake API.")
+            return rows
+        raise RuntimeError(f"EU DataLake returned no JSON rows (content-type={content_type})")
+    except Exception as exc:
+        last_err = exc
+        print(f"[EU-BULK] DataLake API fallback: {exc}")
+
+    # Legacy endpoint fallback (kept for resilience).
+    url = EU_MRL_EXPORT_URLS[1]
+    try:
+        print(f"[EU-BULK] Fallback legacy EU MRL download: {url}")
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            raw_bytes = resp.read()
+        if raw_bytes.lstrip().lower().startswith(b"<!doctype") or raw_bytes.lstrip().lower().startswith(b"<html"):
+            raise RuntimeError("EU legacy endpoint returned HTML instead of data")
+        rows = decode_csv_or_zip(raw_bytes)
+        if rows:
+            return rows
+    except Exception as exc:
+        last_err = exc
+        print(f"[EU-BULK] Legacy endpoint failed: {exc}")
+
+    raise RuntimeError(f"Could not download official EU MRL dataset. Last error: {last_err}")
 
 
 def decode_csv_or_zip(raw_bytes: bytes):
@@ -169,16 +208,23 @@ def decode_csv_or_zip(raw_bytes: bytes):
 def extract_regulation_info(row: dict):
     """Trich xuat so hieu van ban EU va ngay hieu luc tu cac cot metadata cua file EU."""
     reg_raw = (
-        row.get("Regulation")
-        or row.get("Legislation")
-        or row.get("Reg.")
+        get_field(row, [
+            "Regulation",
+            "regulation_number",
+            "Legislation",
+            "Reg.",
+        ])
         or "Reg. (EC) No 396/2005"
     ).strip()
 
     eff_raw = (
-        row.get("Application Date")
-        or row.get("Entry into force")
-        or row.get("Valid from")
+        get_field(row, [
+            "Application Date",
+            "Entry into force",
+            "Valid from",
+            "effective_date",
+            "Effective date",
+        ])
         or ""
     ).strip()
 
@@ -233,6 +279,7 @@ def sync_eu_bulk():
                 row,
                 [
                     "Pesticide residue",
+                    "pesticide_residue_name",
                     "Active substance",
                     "Substance",
                     "Pesticide",
@@ -253,6 +300,7 @@ def sync_eu_bulk():
                 row,
                 [
                     "MRL (mg/kg)",
+                    "mrl_value",
                     "MRL",
                     "MRL value",
                     "Maximum residue level",
