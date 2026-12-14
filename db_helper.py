@@ -69,6 +69,7 @@ def get_or_create_ingredient(
     slug = make_slug(clean_name)
     if not slug:
         return None
+    db_name = clean_name[:100]
 
     if ing_cache is not None and slug in ing_cache:
         return ing_cache[slug]
@@ -89,7 +90,7 @@ def get_or_create_ingredient(
                 VALUES (%s, %s, %s, FALSE)
                 ON CONFLICT (slug) DO UPDATE SET standard_name_en = EXCLUDED.standard_name_en
                 RETURNING ingredient_id::text AS ingredient_id;
-            """, (slug, clean_name, cas_number))
+            """, (slug, db_name, cas_number))
             ing_id = cur.fetchone()["ingredient_id"]
 
     if ing_cache is not None:
@@ -151,7 +152,7 @@ def upsert_mrl_record(
                 else:
                     cur.execute("""
                         UPDATE mrl_records
-                        SET status = 'historical'
+                        SET status = 'superseded'
                         WHERE ingredient_id::text = %s
                           AND commodity_id::text = %s
                           AND market_code = %s
