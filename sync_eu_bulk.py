@@ -33,6 +33,70 @@ EU_MRL_EXPORT_URLS = [
 ]
 
 
+def normalize_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def get_field(row: dict, aliases):
+    normalized = {normalize_key(k): v for k, v in row.items()}
+    for alias in aliases:
+        value = normalized.get(normalize_key(alias))
+        if value not in (None, ""):
+            return value
+    return ""
+
+
+def find_text_field(row: dict, tokens):
+    for key, value in row.items():
+        if value in (None, ""):
+            continue
+        nk = normalize_key(key)
+        if any(normalize_key(token) in nk for token in tokens):
+            return str(value).strip()
+    return ""
+
+
+EU_COMMODITY_ALIASES = {
+    "Mango": ["mango", "mangoes"],
+    "Dragon fruit": ["dragon fruit", "pitaya"],
+    "Passion fruit": ["passion fruit", "passionfruit"],
+    "Pineapple": ["pineapple"],
+    "Lime": ["lime", "limes"],
+    "Banana": ["banana", "bananas"],
+    "Edamame": ["edamame", "green soybean", "vegetable soybean"],
+    "Baby corn": ["baby corn", "sweet corn", "maize, sweet"],
+}
+
+
+def resolve_target_commodity(row: dict):
+    code_raw = get_field(row, ["Product code", "Code number", "Product_Code", "Product code number", "Annex I code"])
+    digits = re.sub(r"\D", "", str(code_raw or ""))
+    if digits:
+        prod_code = digits.zfill(7)
+        mapped = EU_ANNEX_I_CODE_TO_COMMODITY.get(prod_code)
+        if mapped:
+            return mapped, prod_code
+
+    text_fields = " ".join(
+        filter(
+            None,
+            [
+                find_text_field(row, ["product name", "product"]),
+                find_text_field(row, ["commodity"]),
+                find_text_field(row, ["food"]),
+                find_text_field(row, ["crop"]),
+                find_text_field(row, ["group"]),
+            ],
+        )
+    ).lower()
+
+    for target, aliases in EU_COMMODITY_ALIASES.items():
+        if any(alias in text_fields for alias in aliases):
+            return target, prod_code if digits else ""
+
+    return None, prod_code if digits else ""
+
+
 def parse_eu_mrl_string(raw_val: str):
     """
     Phan tich chuoi MRL cua EU, vi du:
@@ -142,6 +206,8 @@ def sync_eu_bulk():
     print(f"=== Module 1: EU Bulk MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
     rows = fetch_eu_csv_rows()
     print(f"[EU-BULK] Loaded {len(rows)} raw rows from EU dataset.")
+    if rows:
+        print(f"[EU-BULK] Dataset columns: {list(rows[0].keys())}")
 
     conn = get_db_connection()
     ing_cache = {}
@@ -153,39 +219,46 @@ def sync_eu_bulk():
         comm_map = get_commodity_map(conn)
 
         for idx, row in enumerate(rows, start=1):
-            prod_code = (
-                row.get("Product code")
-                or row.get("Code number")
-                or row.get("Product_Code")
-                or ""
-            ).strip()
-            prod_code = re.sub(r"\D", "", prod_code).zfill(7) if prod_code else ""
-
-            if prod_code not in EU_ANNEX_I_CODE_TO_COMMODITY:
+            target_comm, prod_code = resolve_target_commodity(row)
+            if not target_comm:
                 stats["skipped"] += 1
                 continue
 
-            target_comm_en = EU_ANNEX_I_CODE_TO_COMMODITY[prod_code].lower()
-            comm_obj = comm_map.get(target_comm_en)
+            comm_obj = comm_map.get(target_comm.lower())
             if not comm_obj:
                 stats["skipped"] += 1
                 continue
 
-            subst_name = (
-                row.get("Pesticide residue")
-                or row.get("Active substance")
-                or row.get("Substance")
-                or ""
+            subst_name = get_field(
+                row,
+                [
+                    "Pesticide residue",
+                    "Active substance",
+                    "Substance",
+                    "Pesticide",
+                    "Pesticide name",
+                    "Pesticide residue name",
+                ],
             ).strip()
+            if not subst_name:
+                subst_name = find_text_field(
+                    row,
+                    ["pesticide residue", "active substance", "substance", "pesticide"],
+                ).strip()
             if not subst_name:
                 stats["skipped"] += 1
                 continue
 
-            mrl_raw = (
-                row.get("MRL (mg/kg)")
-                or row.get("MRL")
-                or row.get("Value")
-                or ""
+            mrl_raw = get_field(
+                row,
+                [
+                    "MRL (mg/kg)",
+                    "MRL",
+                    "MRL value",
+                    "Maximum residue level",
+                    "Residue level",
+                    "Value",
+                ],
             )
             parsed = parse_eu_mrl_string(mrl_raw)
             if not parsed:
