@@ -42,7 +42,15 @@ def fetch_part180_xml(as_of_date: str) -> bytes:
     """Tai toan bo XML cua 40 CFR Part 180 tai ngay as_of_date."""
     url = f"https://www.ecfr.gov/api/versioner/v1/full/{as_of_date}/title-40.xml?part=180"
     print(f"[US-ECFR] Downloading 40 CFR Part 180 XML from: {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "AgriMRL-US-Sync/1.0"})
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "AgriMRL-US-Sync/1.1 (+https://agrimrl.onrender.com)",
+            "Accept": "application/xml,text/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Connection": "close",
+        },
+    )
     with urllib.request.urlopen(req, timeout=120) as resp:
         return resp.read()
 
