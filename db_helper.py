@@ -1,6 +1,7 @@
 import os
 import re
 import unicodedata
+import hashlib
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
@@ -15,8 +16,11 @@ def get_db_connection():
 def make_slug(name_en: str) -> str:
     text = unicodedata.normalize("NFKD", name_en or "").encode("ascii", "ignore").decode("ascii")
     text = text.lower().strip()
-    text = re.sub(r"[^a-z0-9]+", "-", text)
-    return text.strip("-")
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    if len(text) <= 90:
+        return text
+    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+    return f"{text[:81]}-{digest}"
 
 
 def get_commodity_map(conn) -> dict:
