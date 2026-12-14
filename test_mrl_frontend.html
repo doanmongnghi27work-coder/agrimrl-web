@@ -729,7 +729,7 @@
                           <div className="p-4 text-sm text-slate-500 text-center">Không tìm thấy hoạt chất phù hợp.</div>
                         ) : (
                           <>
-                            {filteredIngredients.slice(0, 120).map((item) => (
+                            {filteredIngredients.map((item) => (
                               <button
                                 key={item.ingredient_id}
                                 type="button"
@@ -767,9 +767,9 @@
                                 )}
                               </button>
                             ))}
-                            {filteredIngredients.length > 120 && (
-                              <div className="px-3.5 py-2 text-[11px] text-slate-500 bg-slate-50 text-center">
-                                Hiển thị 120 / {filteredIngredients.length} hoạt chất đầu tiên — gõ thêm ký tự để lọc nhanh hơn.
+                            {filteredIngredients.length > 0 && (
+                              <div className="px-3.5 py-2 text-[11px] text-slate-500 bg-slate-50 text-center sticky bottom-0 border-t border-slate-100">
+                                Đã tải {filteredIngredients.length} hoạt chất — cuộn để xem toàn bộ danh sách.
                               </div>
                             )}
                           </>
