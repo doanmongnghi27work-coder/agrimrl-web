@@ -170,6 +170,25 @@ async def get_market_sources(response: Response):
     return {"items": sources}
 
 
+@app.get("/api/v1/market-coverage")
+async def get_market_coverage(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=60"
+    with db_session() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    market_code,
+                    COUNT(DISTINCT ingredient_id) AS ingredients_with_mrl,
+                    COUNT(*) FILTER (WHERE status = 'active') AS active_records
+                FROM mrl_records
+                WHERE market_code = ANY(%s)
+                GROUP BY market_code
+                ORDER BY market_code;
+            """, (["VN", "EU", "US", "KR", "JP", "CN", "CODEX"],))
+            rows = cur.fetchall()
+    return {"items": rows}
+
+
 @app.get("/api/v1/commodities")
 async def list_commodities(response: Response):
     response.headers["Cache-Control"] = "public, max-age=300"
