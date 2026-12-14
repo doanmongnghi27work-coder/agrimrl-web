@@ -70,8 +70,7 @@ def fetch_pdf_text():
     with urllib.request.urlopen(req, timeout=120) as resp:
         raw = resp.read()
     reader = PdfReader(io.BytesIO(raw))
-    return "
-".join(page.extract_text() or "" for page in reader.pages)
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 def parse_rows(text):
     lines = [line.rstrip() for line in text.splitlines() if line.strip()]
