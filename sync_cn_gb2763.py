@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 from db_helper import (
     get_db_connection,
     get_commodity_map,
+    bulk_ensure_ingredients,
     get_or_create_document,
     get_or_create_ingredient,
     upsert_mrl_record,
@@ -119,9 +120,7 @@ def sync_cn_gb2763():
         # Populate the China master list independently of the eight tracked commodities.
         master_names = discover_pesticide_master()
         print(f"[CN-GB2763] Master pesticides discovered: {len(master_names)}")
-        for name in master_names:
-            get_or_create_ingredient(conn, name, ing_cache=ing_cache)
-        conn.commit()
+        bulk_ensure_ingredients(conn, master_names)
 
         doc_id = get_or_create_document(
             conn=conn,
