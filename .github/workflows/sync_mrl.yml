@@ -22,10 +22,12 @@ jobs:
       - name: Install database driver
         run: pip install psycopg2-binary
 
-      - name: Run official MRL regulation scanner
+      - name: Run official MRL regulation scanners
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          MFDS_API_KEY: ${{ secrets.MFDS_API_KEY }}
         run: |
           python auto_sync_mrl.py || true
           python sync_eu_bulk.py || true
           python sync_us_ecfr.py
+          python sync_kr_mfds.py
