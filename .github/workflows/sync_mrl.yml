@@ -20,7 +20,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install database driver
-        run: pip install psycopg2-binary
+        run: pip install -r requirements.txt
 
       - name: Run official MRL regulation scanners
         env:
