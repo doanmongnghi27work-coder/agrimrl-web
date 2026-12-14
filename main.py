@@ -597,6 +597,3 @@ async def get_commodity_matrix(
                 "total_ingredients": len(rows),
                 "rows": rows,
             }
- finally:
-        conn.close()
-            }
