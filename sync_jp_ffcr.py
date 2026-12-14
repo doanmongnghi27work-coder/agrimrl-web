@@ -1,0 +1,164 @@
+import os
+import re
+import urllib.request
+from datetime import date, datetime
+from html import unescape
+
+from bs4 import BeautifulSoup
+
+from db_helper import get_db_connection, get_commodity_map, get_or_create_document, get_or_create_ingredient, upsert_mrl_record
+
+FFCR_ROOT = "https://db.ffcr.or.jp/front/food_group_comp"
+TARGETS = {
+    "Mango": ["Mango", "mango"],
+    "Dragon fruit": ["Dragon fruit", "dragon fruit"],
+    "Passion fruit": ["Passion fruit", "passion fruit"],
+    "Pineapple": ["Pineapple", "pineapple"],
+    "Lime": ["Lime", "lime"],
+    "Banana": ["Banana", "banana"],
+    "Edamame": ["Edamame", "edamame"],
+    "Baby corn": ["Baby corn", "baby corn", "Sweet corn"],
+}
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "AgriMRL-JP-Sync/1.0",
+        "Accept": "text/html,application/xhtml+xml,*/*",
+    })
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+def norm(v):
+    return re.sub(r"\s+", " ", unescape(str(v or ""))).strip()
+
+def parse_number(raw):
+    s = norm(raw).replace(",", ".")
+    if not s or s in {"-", "—", "–"}:
+        return None
+    m = re.search(r"(\d+(?:\.\d+)?)", s)
+    return (float(m.group(1)) if m else None)
+
+def parse_future(raw):
+    s = norm(raw)
+    val = parse_number(s)
+    if val is None:
+        return None, None
+    m = re.search(r"(20\d{2}[./-]\d{1,2}[./-]\d{1,2})", s)
+    if not m:
+        return val, None
+    return val, m.group(1).replace(".", "-").replace("/", "-")
+
+def discover_food_groups():
+    soup = BeautifulSoup(fetch(FFCR_ROOT), "html.parser")
+    result = {}
+    for a in soup.find_all("a", href=True):
+        label = norm(a.get_text(" ", strip=True))
+        href = a["href"]
+        if "food_group_detail" not in href:
+            continue
+        for target, aliases in TARGETS.items():
+            if any(label.lower() == alias.lower() for alias in aliases):
+                if href.startswith("/"):
+                    href = "https://db.ffcr.or.jp" + href
+                result[target] = href
+    return result
+
+def parse_food_group(url):
+    soup = BeautifulSoup(fetch(url), "html.parser")
+    table = None
+    for candidate in soup.find_all("table"):
+        headers = [norm(x.get_text(" ", strip=True)).lower() for x in candidate.find_all("th")]
+        if headers and "agricultural chemical" in " ".join(headers):
+            table = candidate
+            break
+    if not table:
+        return []
+    rows = []
+    for tr in table.find_all("tr"):
+        cells = [norm(td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
+        if len(cells) >= 5 and cells[0].lower() != "agricultural chemical":
+            rows.append({
+                "chemical": cells[0],
+                "mrl": cells[1],
+                "basis": cells[2],
+                "note": cells[3],
+                "future": cells[4],
+            })
+    return rows
+
+def sync_jp_ffcr():
+    print(f"=== JP FFCR MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
+    groups = discover_food_groups()
+    print(f"[JP-FFCR] Discovered groups: {groups}")
+
+    if not groups:
+        print("[JP-FFCR] No target food groups discovered; aborting without DB changes.")
+        return
+
+    conn = get_db_connection()
+    cache = {}
+    doc_cache = {}
+    stats = {"groups": len(groups), "rows": 0, "updated": 0, "upcoming": 0, "unchanged": 0, "skipped": 0}
+    snapshot = date.today().isoformat()
+
+    try:
+        comm_map = get_commodity_map(conn)
+        for target, url in groups.items():
+            doc_num = f"FFCR MRL live table {target} {snapshot}"
+            doc_cache[target] = get_or_create_document(
+                conn=conn,
+                market_code="JP",
+                document_number=doc_num,
+                title=f"Japan FFCR MRL table - {target} - {snapshot}",
+                effective_date=snapshot,
+                source_url=url,
+                ai_summary_vi=f"Bang MRL Nhat Ban theo he thong tra cuu FFCR; nhom hang {target}.",
+            )
+            rows = parse_food_group(url)
+            stats["rows"] += len(rows)
+            comm_obj = comm_map.get(target.lower())
+            if not comm_obj:
+                continue
+
+            for row in rows:
+                chemical = norm(row["chemical"])
+                if not chemical:
+                    stats["skipped"] += 1
+                    continue
+
+                current = parse_number(row["mrl"])
+                future_val, future_date = parse_future(row["future"])
+                ing_id = get_or_create_ingredient(conn, chemical, ing_cache=cache)
+
+                if current is not None:
+                    res = upsert_mrl_record(
+                        conn=conn, ingredient_id=ing_id, commodity_id=comm_obj["commodity_id"],
+                        market_code="JP", mrl_value=current,
+                        is_lod="*" in row["mrl"], is_default_mrl=False, status="active",
+                        valid_from=snapshot, document_id=doc_cache[target],
+                        residue_definition=chemical,
+                        footnotes=f"FFCR food group={target}; basis={row['basis']}; note={row['note']}",
+                    )
+                    if res == "updated": stats["updated"] += 1
+                    elif res == "unchanged": stats["unchanged"] += 1
+                elif future_val is not None and future_date:
+                    res = upsert_mrl_record(
+                        conn=conn, ingredient_id=ing_id, commodity_id=comm_obj["commodity_id"],
+                        market_code="JP", mrl_value=future_val,
+                        is_lod="*" in row["future"], is_default_mrl=False, status="upcoming",
+                        valid_from=future_date, document_id=doc_cache[target],
+                        residue_definition=chemical,
+                        footnotes=f"FFCR future MRL; food group={target}; basis={row['basis']}; note={row['note']}",
+                    )
+                    if res == "upcoming_saved": stats["upcoming"] += 1
+                else:
+                    stats["skipped"] += 1
+
+            conn.commit()
+
+        print(f"=== JP FFCR Sync finished: {stats} ===")
+    finally:
+        conn.close()
+
+if __name__ == "__main__":
+    sync_jp_ffcr()
