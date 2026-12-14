@@ -54,8 +54,18 @@ def sync_market_masters():
     kr_names = crawl_kr_pesticides()
     conn = get_db_connection()
     stats = {}
+
+    def reconnect():
+        nonlocal conn
+        try:
+            conn.close()
+        except Exception:
+            pass
+        conn = get_db_connection()
+
     try:
-        kr_doc = get_or_create_document(
+        try:
+            kr_doc = get_or_create_document(
             conn=conn,
             market_code="KR",
             document_number=f"MFDS pesticide master snapshot {date.today().isoformat()}",
@@ -64,6 +74,19 @@ def sync_market_masters():
             source_url=KR_BASE,
             ai_summary_vi="Danh sách hoạt chất/thuốc BVTV của MFDS dùng làm master list; MRL cụ thể được lấy riêng từ bảng MRL.",
         )
+        except Exception as exc:
+            print(f"[KR-MASTER] DB reconnect after snapshot document error: {exc}")
+            reconnect()
+            kr_doc = get_or_create_document(
+                conn=conn,
+                market_code="KR",
+                document_number=f"MFDS pesticide master snapshot {date.today().isoformat()}",
+                title="Korea MFDS pesticide master list - MRLs in Pesticide",
+                effective_date=date.today().isoformat(),
+                source_url=KR_BASE,
+                ai_summary_vi="Danh sách hoạt chất/thuốc BVTV của MFDS dùng làm master list; MRL cụ thể được lấy riêng từ bảng MRL.",
+            )
+
         kr_created = 0
         for idx, name in enumerate(kr_names, start=1):
             before = conn.cursor()
@@ -71,11 +94,17 @@ def sync_market_masters():
             before.execute("SELECT 1 FROM active_ingredients WHERE slug = %s LIMIT 1", (slug,))
             exists = before.fetchone()
             before.close()
-            get_or_create_ingredient(conn, name)
+            try:
+                get_or_create_ingredient(conn, name)
+            except Exception as exc:
+                print(f"[KR-MASTER] reconnect on ingredient {idx}: {exc}")
+                reconnect()
+                get_or_create_ingredient(conn, name)
             if not exists:
                 kr_created += 1
             if idx % 200 == 0:
                 conn.commit()
+
 
         jp_doc = get_or_create_document(
             conn=conn,
