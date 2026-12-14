@@ -13,7 +13,7 @@ from db_helper import (
 )
 
 OFFICIAL_SOURCE_URL = "https://congbao.chinhphu.vn/van-ban/thong-tu-so-50-2016-tt-byt-22705.htm"
-DATA_MIRROR_URL = "https://files.thuvienphapluat.vn/uploads/DOC2HTM/VB_337490.htm"
+DATA_MIRROR_URL = "https://thuvienphapluat.vn/van-ban/The-thao-Y-te/Thong-tu-50-2016-TT-BYT-gioi-han-toi-da-du-luong-thuoc-bao-ve-thuc-vat-trong-thuc-pham-337490.aspx"
 DOCUMENT_NUMBER = "50/2016/TT-BYT"
 
 TARGETS = {
@@ -86,6 +86,8 @@ def parse_rows(html):
 def sync_vn_mrl():
     print(f"=== VN MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
     html = fetch_html(DATA_MIRROR_URL)
+    if "<html" not in html.lower():
+        raise RuntimeError("Vietnam MRL source did not return HTML")
     rows, master_names = parse_rows(html)
     print(f"[VN-MRL] Parsed target rows: {len(rows)}; master ingredients: {len(master_names)}")
 
