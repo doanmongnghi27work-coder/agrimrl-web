@@ -46,7 +46,7 @@ def fetch(url):
         url,
         headers={"User-Agent": "AgriMRL-CN-Sync/3.0 (+https://agrimrl.onrender.com)"},
     )
-    with urllib.request.urlopen(req, timeout=90) as resp:
+    with urllib.request.urlopen(req, timeout=20) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
 def normalize(v):
