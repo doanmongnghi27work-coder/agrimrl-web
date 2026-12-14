@@ -176,7 +176,7 @@
         async function initData() {
           try {
             const [ingRes, commRes, statsRes] = await Promise.all([
-              fetch(`${API_BASE}/ingredients/search?q=&limit=1500`, { signal: controller.signal }),
+              fetch(`${API_BASE}/ingredients/search?q=&limit=3000`, { signal: controller.signal }),
               fetch(`${API_BASE}/commodities`, { signal: controller.signal }),
               fetch(`${API_BASE}/stats`, { signal: controller.signal }),
             ]);
