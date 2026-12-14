@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: agrimrl-vn-cn-priority
+  group: agrimrl-vn-cn-priority-v3
   cancel-in-progress: true
 
 jobs:
