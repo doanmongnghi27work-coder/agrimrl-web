@@ -20,4 +20,4 @@ jobs:
 
       - name: Compile application and sync scripts
         run: |
-          python -m py_compile main.py db_helper.py auto_sync_mrl.py sync_eu_bulk.py sync_us_ecfr.py sync_kr_mfds.py sync_jp_ffcr.py sync_cn_gb2763.py sync_vn_regulation.py
+          python -m py_compile main.py db_helper.py auto_sync_mrl.py sync_eu_bulk.py sync_us_ecfr.py sync_kr_mfds.py sync_jp_ffcr.py sync_cn_gb2763.py sync_vn_regulation.py sync_market_masters.py
