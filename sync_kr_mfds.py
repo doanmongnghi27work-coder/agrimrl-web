@@ -137,20 +137,20 @@ def sync_kr_mfds():
         )
 
         for row in rows:
-            food_en = _norm_text(_pick(row, ["FOOD_NM_EN", "FOOD_EN", "식품영문명"]))
-            food_kr = _norm_text(_pick(row, ["FOOD_NM_KR", "FOOD_KR", "식품한글명"]))
+            food_en = _norm_text(_pick(row, ["FOOD_ENG_NM", "FOOD_NM_EN", "FOOD_EN"]))
+            food_kr = _norm_text(_pick(row, ["FOOD_KOR_NM", "FOOD_NM_KR", "FOOD_KR", "식품한글명"]))
             target = _matches_target(food_en, food_kr)
             if not target:
                 continue
 
-            pesticide = _norm_text(_pick(row, ["PRDLST_NM", "PESTICIDE_NM", "농약명"]))
+            pesticide = _norm_text(_pick(row, ["AGCHM_KOR_NM", "PRDLST_NM", "PESTICIDE_NM", "농약명"]))
             if not pesticide:
                 pesticide = _norm_text(_find_value(row, ["pesticide", "농약"]))
             if not pesticide:
                 stats["skipped"] += 1
                 continue
 
-            mrl_raw = _pick(row, ["MRL", "MRL_VALUE", "MRL_VAL", "잔류허용기준"])
+            mrl_raw = _pick(row, ["MRL_VAL", "MRL", "MRL_VALUE", "잔류허용기준"])
             if not mrl_raw:
                 mrl_raw = _find_value(row, ["mrl", "잔류허용"])
             mrl_value = _parse_float(mrl_raw)
@@ -159,7 +159,7 @@ def sync_kr_mfds():
                 continue
 
             effective_date = _parse_date(
-                _pick(row, ["ENFC_DT", "APPLY_DT", " 시행시점", "시행시점"])
+                _pick(row, ["OPERTN_CITYPOINT", "ENFC_DT", "APPLY_DT", " 시행시점", "시행시점"])
             ) or snapshot_date
 
             comm_obj = comm_map.get(target.lower())
