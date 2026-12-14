@@ -239,7 +239,9 @@ async def list_regulatory_documents(
                         ORDER BY d.effective_date ASC NULLS LAST, d.market_code ASC, d.document_number ASC
                         LIMIT %s;
                     """, (market_list, ing["ingredient_id"], market_list, kw, kw, document_limit))
-                    upcoming_docs = cur.fetchall()                    # 2. Van ban hien hanh quy dinh RIENG hop chat nay
+                    upcoming_docs = cur.fetchall()
+
+                    # 2. Van ban hien hanh quy dinh RIENG hop chat nay
                     cur.execute("""
                         SELECT *
                         FROM (
