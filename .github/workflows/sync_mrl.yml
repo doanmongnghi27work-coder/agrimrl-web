@@ -4,18 +4,20 @@ on:
   push:
     branches: [main]
   schedule:
-    # Tu dong chay vao 02:00 sang gio Viet Nam (19:00 UTC) moi ngay
-    - cron: '0 19 * * *'
+    # 02:00 Viet Nam time = 19:00 UTC
+    - cron: "0 19 * * *"
   workflow_dispatch:
 
 concurrency:
   group: agrimrl-mrl-sync
   cancel-in-progress: true
-    # Cho phep ban bam nut "Run workflow" thu cong bat cu luc nao
 
 jobs:
-  sync-mrl-database:
+  sync_market_data:
+    name: Sync VN/CN/KR/JP market data
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,24 +25,81 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
-      - name: Install database driver
+      - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run official MRL regulation scanners
+      - name: Build market master lists
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_market_masters.py
+
+      - name: Sync Vietnam MRL
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_vn_regulation.py
+
+      - name: Sync China GB 2763-2026
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_cn_gb2763.py
+
+      - name: Sync Korea MFDS MRL
+        continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           MFDS_API_KEY: ${{ secrets.MFDS_API_KEY }}
-        run: |
-          # 1) Build/refresh market-specific pesticide master lists first.
-          python sync_market_masters.py || true
-          # 2) Then update legal notices and market-specific MRLs.
-          python auto_sync_mrl.py || true
-          python sync_eu_bulk.py || true
-          python sync_us_ecfr.py || true
-          python sync_kr_mfds.py || true
-          python sync_jp_ffcr.py || true
-          python sync_vn_regulation.py || true
-          # 3) Fill only the legally-defined market defaults where no specific MRL exists.
-          python sync_market_defaults.py
+        run: python sync_kr_mfds.py
+
+      - name: Sync Japan JFCRF MRL
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_jp_ffcr.py
+
+      - name: Fill market default MRLs
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_market_defaults.py
+
+  sync_eu_us:
+    name: Sync EU/US market data
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: sync_market_data
+    if: ${{ always() }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Scan legal notices
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python auto_sync_mrl.py
+
+      - name: Sync EU MRL
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_eu_bulk.py
+
+      - name: Sync US EPA MRL
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_us_ecfr.py
