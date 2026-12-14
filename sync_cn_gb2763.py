@@ -14,6 +14,7 @@ from db_helper import (
 
 OFFICIAL_SOURCE_URL = "https://www.aqsc.agri.cn/zlbz/bzgg/202602/P020260225608246362644.pdf"
 DATA_INDEX_URL = "https://2763.foodvip.net/category.html"
+PESTICIDE_INDEX_HINTS = ["农药名称", "Pesticide name", "pesticide"]
 DOC_NUMBER = "GB 2763-2026"
 
 TARGET_ALIASES = {
@@ -51,22 +52,49 @@ def parse_mrl(v):
     return float(m.group(1)) if m else None
 
 def discover_pages():
-    result = dict(KNOWN_URLS)
+    result = {}
     try:
         soup = BeautifulSoup(fetch(DATA_INDEX_URL), "html.parser")
         for a in soup.find_all("a", href=True):
             label = normalize(a.get_text(" ", strip=True))
             href = a["href"]
+            if not href:
+                continue
+            if href.startswith("/"):
+                href = "https://2763.foodvip.net" + href
             for target, aliases in TARGET_ALIASES.items():
-                if target in result:
-                    continue
-                if any(alias in label for alias in aliases):
-                    if href.startswith("/"):
-                        href = "https://2763.foodvip.net" + href
-                    result[target] = href
+                if any(alias in label for alias in aliases) and "/category/limit/" in href:
+                    result.setdefault(target, href)
+        # Retain known working pages as fallback.
+        for target, url in KNOWN_URLS.items():
+            result.setdefault(target, url)
     except Exception as exc:
         print(f"[CN-GB2763] Index discovery warning: {exc}")
+        result.update(KNOWN_URLS)
     return result
+
+def discover_pesticide_master():
+    names = set()
+    try:
+        soup = BeautifulSoup(fetch(DATA_INDEX_URL), "html.parser")
+        for a in soup.find_all("a", href=True):
+            label = normalize(a.get_text(" ", strip=True))
+            href = a["href"]
+            if any(hint.casefold() in label.casefold() for hint in PESTICIDE_INDEX_HINTS):
+                if href.startswith("/"):
+                    href = "https://2763.foodvip.net" + href
+                if "/category/limit/" in href or "/pesticide" in href:
+                    page = BeautifulSoup(fetch(href), "html.parser")
+                    for row in page.find_all("tr"):
+                        cells = [normalize(x.get_text(" ", strip=True)) for x in row.find_all(["td", "th"])]
+                        if len(cells) >= 2 and cells[0] not in {"农药中文名称", "农药名称"}:
+                            candidate = cells[1] or cells[0]
+                            if candidate and len(candidate) > 2:
+                                names.add(candidate)
+                    break
+    except Exception as exc:
+        print(f"[CN-GB2763] Pesticide master discovery warning: {exc}")
+    return sorted(names, key=str.casefold)
 
 def parse_page(target, url):
     soup = BeautifulSoup(fetch(url), "html.parser")
@@ -103,6 +131,11 @@ def sync_cn_gb2763():
 
     try:
         comm_map = get_commodity_map(conn)
+        # Populate the China master list independently of the eight tracked commodities.
+        for name in discover_pesticide_master():
+            get_or_create_ingredient(conn, name, ing_cache=ing_cache)
+        conn.commit()
+
         doc_id = get_or_create_document(
             conn=conn,
             market_code="CN",
