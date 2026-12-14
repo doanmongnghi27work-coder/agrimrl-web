@@ -14,7 +14,7 @@ from db_helper import (
 
 OFFICIAL_SOURCE_URL = "https://www.aqsc.agri.cn/zlbz/bzgg/202602/P020260225608246362644.pdf"
 DATA_INDEX_URL = "https://2763.foodvip.net/category.html"
-PESTICIDE_INDEX_HINTS = ["农药名称", "Pesticide name", "pesticide"]
+PESTICIDE_MASTER_URL = "https://2763.foodvip.net/pesticides.html"
 DOC_NUMBER = "GB 2763-2026"
 
 TARGET_ALIASES = {
@@ -24,16 +24,22 @@ TARGET_ALIASES = {
     "Banana": ["香蕉"],
     "Edamame": ["菜用大豆"],
     "Baby corn": ["玉米笋"],
-    # Do not map Lemon/柠檬 to Lime; they are different commodities.
     "Passion fruit": ["西番莲", "百香果"],
 }
 
+
+
 KNOWN_URLS = {
     "Mango": "https://2763.foodvip.net/category/limit/291.html",
+    "Banana": "https://2763.foodvip.net/category/limit/299.html",
+    "Pineapple": "https://2763.foodvip.net/category/limit/303.html",
     "Dragon fruit": "https://2763.foodvip.net/category/limit/306.html",
     "Passion fruit": "https://2763.foodvip.net/category/limit/275.html",
-    "Banana": "https://2763.foodvip.net/category/limit/299.html",
+    "Edamame": "https://2763.foodvip.net/category/limit/167.html",
+    "Baby corn": "https://2763.foodvip.net/category/limit/221.html",
 }
+
+
 
 def fetch(url):
     req = urllib.request.Request(
@@ -52,49 +58,26 @@ def parse_mrl(v):
     return float(m.group(1)) if m else None
 
 def discover_pages():
-    result = {}
-    try:
-        soup = BeautifulSoup(fetch(DATA_INDEX_URL), "html.parser")
-        for a in soup.find_all("a", href=True):
-            label = normalize(a.get_text(" ", strip=True))
-            href = a["href"]
-            if not href:
-                continue
-            if href.startswith("/"):
-                href = "https://2763.foodvip.net" + href
-            for target, aliases in TARGET_ALIASES.items():
-                if any(alias in label for alias in aliases) and "/category/limit/" in href:
-                    result.setdefault(target, href)
-        # Retain known working pages as fallback.
-        for target, url in KNOWN_URLS.items():
-            result.setdefault(target, url)
-    except Exception as exc:
-        print(f"[CN-GB2763] Index discovery warning: {exc}")
-        result.update(KNOWN_URLS)
-    return result
+    # Exact 2026 food-page URLs above are the primary source.
+    return dict(KNOWN_URLS)
+
 
 def discover_pesticide_master():
-    names = set()
-    try:
-        soup = BeautifulSoup(fetch(DATA_INDEX_URL), "html.parser")
-        for a in soup.find_all("a", href=True):
-            label = normalize(a.get_text(" ", strip=True))
-            href = a["href"]
-            if any(hint.casefold() in label.casefold() for hint in PESTICIDE_INDEX_HINTS):
-                if href.startswith("/"):
-                    href = "https://2763.foodvip.net" + href
-                if "/category/limit/" in href or "/pesticide" in href:
-                    page = BeautifulSoup(fetch(href), "html.parser")
-                    for row in page.find_all("tr"):
-                        cells = [normalize(x.get_text(" ", strip=True)) for x in row.find_all(["td", "th"])]
-                        if len(cells) >= 2 and cells[0] not in {"农药中文名称", "农药名称"}:
-                            candidate = cells[1] or cells[0]
-                            if candidate and len(candidate) > 2:
-                                names.add(candidate)
-                    break
-    except Exception as exc:
-        print(f"[CN-GB2763] Pesticide master discovery warning: {exc}")
-    return sorted(names, key=str.casefold)
+    names = []
+    soup = BeautifulSoup(fetch(PESTICIDE_MASTER_URL), "html.parser")
+    for tr in soup.find_all("tr"):
+        cells = [normalize(x.get_text(" ", strip=True)) for x in tr.find_all(["td", "th"])]
+        if len(cells) < 3:
+            continue
+        if cells[0].lower() in {"pesticide no", "no"}:
+            continue
+        english = cells[2]
+        if english and english.lower() not in {"english name", "additive english name"}:
+            names.append(english)
+    return sorted(set(names), key=str.casefold)
+
+
+
 
 def parse_page(target, url):
     soup = BeautifulSoup(fetch(url), "html.parser")
@@ -104,21 +87,23 @@ def parse_page(target, url):
             cells = [normalize(x.get_text(" ", strip=True)) for x in tr.find_all(["td", "th"])]
             if len(cells) < 4:
                 continue
-            if cells[0] in {"农药中文名称", "食品类别/名称"}:
+            if cells[0] in {"Additive Chinese name", "农药中文名称"}:
                 continue
-            # Standard target pages have: Chinese name | English name | function | MRL | ...
-            value = parse_mrl(cells[3])
-            if value is None:
-                continue
+            # Column layout: CN name | EN name | Function | MRL | ADI | Remains | Test method | Remarks
             cn_name = cells[0]
             en_name = cells[1] if len(cells) > 1 else ""
+            raw_mrl = cells[3]
+            value = parse_mrl(raw_mrl)
+            if value is None:
+                continue
             rows.append({
                 "cn_name": cn_name,
                 "en_name": en_name,
                 "mrl": value,
-                "footnote": cells[-1] if cells else "",
+                "footnote": cells[7] if len(cells) > 7 else "",
             })
     return rows
+
 
 def sync_cn_gb2763():
     print(f"=== CN GB 2763-2026 Sync started at {datetime.utcnow().isoformat()}Z ===")
@@ -132,7 +117,9 @@ def sync_cn_gb2763():
     try:
         comm_map = get_commodity_map(conn)
         # Populate the China master list independently of the eight tracked commodities.
-        for name in discover_pesticide_master():
+        master_names = discover_pesticide_master()
+        print(f"[CN-GB2763] Master pesticides discovered: {len(master_names)}")
+        for name in master_names:
             get_or_create_ingredient(conn, name, ing_cache=ing_cache)
         conn.commit()
 
