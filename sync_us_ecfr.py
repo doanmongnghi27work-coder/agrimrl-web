@@ -1,6 +1,8 @@
 import os
 import re
 import json
+import gzip
+import zlib
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -45,14 +47,22 @@ def fetch_part180_xml(as_of_date: str) -> bytes:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "AgriMRL-US-Sync/1.1 (+https://agrimrl.onrender.com)",
+            "User-Agent": "AgriMRL-US-Sync/1.2 (+https://agrimrl.onrender.com)",
             "Accept": "application/xml,text/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
+            # eCFR versioner may return HTTP 406 unless compression is accepted.
+            "Accept-Encoding": "gzip, deflate",
             "Connection": "close",
         },
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
-        return resp.read()
+        payload = resp.read()
+        encoding = (resp.headers.get("Content-Encoding") or "").lower()
+        if "gzip" in encoding:
+            payload = gzip.decompress(payload)
+        elif "deflate" in encoding:
+            payload = zlib.decompress(payload)
+        return payload
 
 
 def clean_xml_text(elem) -> str:
