@@ -15,47 +15,27 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe FFCR form request variants
+      - name: Inspect complete FFCR form
         run: |
           python - <<'PY'
-          import urllib.parse, urllib.request, http.cookiejar
+          import urllib.request
           from bs4 import BeautifulSoup
-
-          headers = {"User-Agent":"Mozilla/5.0","Accept":"text/html,application/xhtml+xml,*/*"}
-          variants = [
-              ("/index.php/../front/?m=f", {"group_class":"c1"}),
-              ("/index.php/../front/?m=f", {"group_class":"ま"}),
-              ("/index.php/../front/?m=f", {"group_class":"c1","pesticide_class":"1"}),
-              ("/index.php/../front/?m=f", {"group_class":"ま","pesticide_class":"1"}),
-              ("/front/?m=f", {"group_class":"c1"}),
-              ("/front/?m=f", {"group_class":"ま"}),
-              ("/front/", {"group_class":"c1","m":"f"}),
-              ("/front/", {"group_class":"ま","m":"f"}),
-          ]
-
-          for path, data in variants:
-              jar = http.cookiejar.CookieJar()
-              opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-              home = "https://db.ffcr.or.jp/front/"
-              opener.open(urllib.request.Request(home, headers=headers), timeout=30).read()
-
-              body = urllib.parse.urlencode(data).encode("utf-8")
-              url = "https://db.ffcr.or.jp" + path
-              req = urllib.request.Request(
-                  url,
-                  data=body,
-                  headers={**headers, "Content-Type":"application/x-www-form-urlencoded", "Referer":home},
-                  method="POST",
-              )
-              with opener.open(req, timeout=30) as resp:
-                  html = resp.read().decode("utf-8", errors="replace")
-                  final = resp.geturl()
-
-              soup = BeautifulSoup(html, "html.parser")
-              warn = [x.get_text(" ", strip=True) for x in soup.select(".warnings, .error, .notice")]
-              mango = [x.get_text(" ", strip=True) for x in soup.find_all(string=lambda s: s and "マンゴ" in s)][:10]
-              links = [(a.get_text(" ", strip=True)[:100], a.get("href")) for a in soup.find_all("a", href=True) if "food_group_detail" in a.get("href","")][:20]
-              print("[VARIANT]", path, data, "=>", final, "bytes=",len(html), "warn=",warn, "mango=",mango, "links=",links)
+          url = "https://db.ffcr.or.jp/front/"
+          req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0","Accept":"text/html,application/xhtml+xml,*/*"})
+          with urllib.request.urlopen(req, timeout=60) as resp:
+              html = resp.read().decode("utf-8", errors="replace")
+          soup = BeautifulSoup(html, "html.parser")
+          for fi, form in enumerate(soup.find_all("form"), 1):
+              print("[FORM]", fi, "method=", form.get("method"), "action=", form.get("action"))
+              for node in form.find_all(["input","button","select","option"]):
+                  print("[FORM-NODE]", node.name, {
+                      "name": node.get("name"),
+                      "value": node.get("value"),
+                      "type": node.get("type"),
+                      "id": node.get("id"),
+                      "onclick": node.get("onclick"),
+                      "selected": node.has_attr("selected")
+                  }, "text=", node.get_text(" ", strip=True)[:100])
           PY
 
       - name: Run Japan collector
