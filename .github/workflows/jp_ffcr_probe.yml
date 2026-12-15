@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe MAFF bilingual pesticide mapping extraction
+      - name: Probe current MAFF bilingual pesticide text
         run: |
           python - <<'PY'
           import io, urllib.request
@@ -26,15 +26,15 @@ jobs:
           with urllib.request.urlopen(req, timeout=120) as resp:
               raw = resp.read()
           reader = PdfReader(io.BytesIO(raw))
+
           for idx, page in enumerate(reader.pages):
               txt = page.extract_text() or ""
-              if "IOXYNIL" in txt or "アイオキシニル" in txt or "ACETAMIPRID" in txt:
-                  print("[MAFF-MAP-PAGE]", idx, "chars=", len(txt))
-                  pos = max(txt.find("IOXYNIL"), txt.find("ACETAMIPRID"), txt.find("アイオキシニル"))
-                  print(txt[max(0,pos-3000):pos+8000])
-                  break
-          else:
-              print("[MAFF-MAP] target not found in pypdf text")
+              for needle in ("IOXYNIL", "アイオキシニル", "ACETAMIPRID", "アセタミプリド"):
+                  pos = txt.find(needle)
+                  if pos >= 0:
+                      print("[MAFF-PAGE]", idx, "needle=", needle)
+                      print(txt[max(0, pos-2500):pos+7000])
+                      break
           PY
 
       - name: Run Japan collector
