@@ -15,40 +15,24 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Inspect pesticide links from Mango table
+      - name: Probe MAFF JP pesticide name mapping
         run: |
           python - <<'PY'
-          import urllib.parse, urllib.request, http.cookiejar
-          from bs4 import BeautifulSoup
-          headers = {
-              "User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158 Safari/537.36",
-              "Accept":"text/html,application/xhtml+xml,*/*",
-              "Accept-Language":"ja,en-US;q=0.9,en;q=0.8",
-          }
-          jar = http.cookiejar.CookieJar()
-          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-          root = "https://db.ffcr.or.jp/front/"
-          opener.open(urllib.request.Request(root, headers=headers), timeout=60).read()
-          body = urllib.parse.urlencode({"group_class":"ま"}).encode("utf-8")
-          req = urllib.request.Request(
-              "https://db.ffcr.or.jp/index.php/../front/?m=g",
-              data=body,
-              headers={**headers, "Content-Type":"application/x-www-form-urlencoded", "Referer":root, "Origin":"https://db.ffcr.or.jp"},
-              method="POST",
-          )
-          with opener.open(req, timeout=60) as resp:
-              html = resp.read().decode("utf-8", errors="replace")
-          soup = BeautifulSoup(html, "html.parser")
-          href = next(a["href"] for a in soup.find_all("a", href=True) if a.get_text(" ", strip=True) == "マンゴー")
-          detail_url = "https://db.ffcr.or.jp" + href
-          with opener.open(urllib.request.Request(detail_url, headers={**headers, "Referer":"https://db.ffcr.or.jp/front/food_group_comp"}), timeout=60) as resp:
-              detail = resp.read().decode("utf-8", errors="replace")
-          ds = BeautifulSoup(detail, "html.parser")
-          table = ds.find_all("table")[0]
-          for tr in table.find_all("tr"):
-              cells = [x.get_text(" ", strip=True) for x in tr.find_all(["td","th"])]
-              if cells and cells[0] in {"アイオキシニル","ABAMECTIN","アバメクチン","ACETAMIPRID","アセタミプリド"}:
-                  print("[PEST-LINK]", cells, [(a.get_text(" ", strip=True), a.get("href")) for a in tr.find_all("a", href=True)])
+          import io, re, urllib.request
+          from pypdf import PdfReader
+          url = "https://www.maff.go.jp/j/shokusan/export/attach/pdf/e_r4_zigyou-1.pdf"
+          req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0"})
+          with urllib.request.urlopen(req, timeout=120) as resp:
+              raw = resp.read()
+          reader = PdfReader(io.BytesIO(raw))
+          for idx, page in enumerate(reader.pages):
+              txt = page.extract_text() or ""
+              if "掲載農薬名" in txt and "Pesticides name" in txt:
+                  print("[MAFF-MAP-PAGE]", idx, "chars=", len(txt))
+                  print(txt[:20000])
+                  break
+          else:
+              print("[MAFF-MAP] mapping page not found")
           PY
 
       - name: Run Japan collector
