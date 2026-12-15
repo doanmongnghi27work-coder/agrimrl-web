@@ -31,12 +31,17 @@ jobs:
       - name: Inspect official FFCR Mango page
         run: |
           python - <<'PY'
-          import requests
+          import urllib.request
           from bs4 import BeautifulSoup
           url = "https://db.ffcr.or.jp/front/food_group_detail?id=7600&lng=en"
-          r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60, allow_redirects=True)
-          print("[FFCR-HTTP] status=", r.status_code, "url=", r.url, "bytes=", len(r.content), "ctype=", r.headers.get("content-type"))
-          soup = BeautifulSoup(r.text, "html.parser")
+          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml,*/*"})
+          with urllib.request.urlopen(req, timeout=60) as resp:
+              raw = resp.read()
+              final_url = resp.geturl()
+              ctype = resp.headers.get("content-type")
+          text = raw.decode("utf-8", errors="replace")
+          print("[FFCR-HTTP] status=200 url=", final_url, "bytes=", len(raw), "ctype=", ctype)
+          soup = BeautifulSoup(text, "html.parser")
           print("[FFCR-TITLE]", soup.title.get_text(" ", strip=True) if soup.title else "")
           print("[FFCR-H1]", [h.get_text(" ", strip=True) for h in soup.find_all(["h1","h2","h3"])[:10]])
           for idx, table in enumerate(soup.find_all("table")[:10], 1):
