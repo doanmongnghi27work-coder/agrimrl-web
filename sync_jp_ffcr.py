@@ -220,6 +220,54 @@ def validate_food_group_page(opener, url, target):
     return final_url, soup
 
 
+def build_ffcr_pesticide_name_map(opener):
+    """Build exact Japanese -> English pesticide name mapping from FFCR itself."""
+    result = {}
+    english_by_id = {}
+    japanese_by_id = {}
+
+    def post_pesticide_class(value):
+        _, html = fetch(
+            opener,
+            "https://db.ffcr.or.jp/index.php/../front/?m=p",
+            {"pesticide_class": value},
+            referer=FFCR_ROOT,
+        )
+        return BeautifulSoup(html, "html.parser")
+
+    soup_en = post_pesticide_class("1")
+    for a in soup_en.find_all("a", href=True):
+        href = a.get("href", "")
+        if "pesticide_detail" not in href or "ex=excel" in href:
+            continue
+        label = norm(a.get_text(" ", strip=True))
+        match = re.search(r"[?&]id=(\d+)", href)
+        if match and label:
+            english_by_id[match.group(1)] = label
+
+    for kana in ("あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ"):
+        soup_jp = post_pesticide_class(kana)
+        for a in soup_jp.find_all("a", href=True):
+            href = a.get("href", "")
+            if "pesticide_detail" not in href or "ex=excel" in href:
+                continue
+            label = norm(a.get_text(" ", strip=True))
+            match = re.search(r"[?&]id=(\d+)", href)
+            if match and label:
+                japanese_by_id[match.group(1)] = label
+
+    for pid, jp_name in japanese_by_id.items():
+        en_name = english_by_id.get(pid)
+        if en_name:
+            result[jp_name] = en_name
+
+    print(
+        f"[JP-FFCR] pesticide name map: English={len(english_by_id)}, "
+        f"Japanese={len(japanese_by_id)}, mapped={len(result)}"
+    )
+    return result
+
+
 def parse_food_group(soup):
     table = None
     for candidate in soup.find_all("table"):
@@ -264,6 +312,7 @@ def sync_jp_ffcr():
     print(f"=== JP FFCR MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
     opener = make_session()
     groups = discover_food_groups(opener)
+    pesticide_name_map = build_ffcr_pesticide_name_map(opener)
     print(f"[JP-FFCR] Discovered groups: {groups}")
 
     if not groups:
@@ -317,8 +366,10 @@ def sync_jp_ffcr():
                 """, (comm_obj["commodity_id"],))
 
             for row in rows:
-                chemical = norm(row["chemical"])
-                if not chemical:
+                chemical_ja = norm(row["chemical"])
+                chemical = pesticide_name_map.get(chemical_ja) or chemical_ja
+                if not chemical or not make_slug(chemical):
+                    print(f"[JP-FFCR] SKIP unresolved pesticide name: {chemical_ja}")
                     stats["skipped"] += 1
                     continue
 
@@ -333,7 +384,7 @@ def sync_jp_ffcr():
                         is_lod="*" in row["mrl"], is_default_mrl=False, status="active",
                         valid_from=snapshot, document_id=doc_cache[target],
                         residue_definition=chemical,
-                        footnotes=f"FFCR food_group_id={url.split('id=')[1].split('&')[0]}; food group={target}; basis={row['basis']}; note={row['note']}",
+                        footnotes=f"FFCR food_group_id={url.split('id=')[1].split('&')[0]}; food group={target}; source_chemical_ja={chemical_ja}; basis={row['basis']}; note={row['note']}",
                     )
                     if res == "updated": stats["updated"] += 1
                     elif res == "unchanged": stats["unchanged"] += 1
@@ -344,7 +395,7 @@ def sync_jp_ffcr():
                         is_lod="*" in row["future"], is_default_mrl=False, status="upcoming",
                         valid_from=future_date, document_id=doc_cache[target],
                         residue_definition=chemical,
-                        footnotes=f"FFCR future MRL; food_group_id={url.split('id=')[1].split('&')[0]}; food group={target}; basis={row['basis']}; note={row['note']}",
+                        footnotes=f"FFCR future MRL; food_group_id={url.split('id=')[1].split('&')[0]}; food group={target}; source_chemical_ja={chemical_ja}; basis={row['basis']}; note={row['note']}",
                     )
                     if res == "upcoming_saved": stats["upcoming"] += 1
                 else:
