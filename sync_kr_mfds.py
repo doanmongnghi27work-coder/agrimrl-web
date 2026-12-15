@@ -25,8 +25,8 @@ TARGET_COMMODITIES = {
     "Pineapple": ["pineapple", "파인애플"],
     "Lime": ["lime", "라임"],
     "Banana": ["banana", "바나나"],
-    "Edamame": ["edamame", "green soybean", "vegetable soybean", "풋콩", "완두콩"],
-    "Baby corn": ["baby corn", "sweet corn", "corn, sweet", "옥수수", "초당옥수수"],
+    "Edamame": ["edamame", "green soybean", "vegetable soybean", "풋콩", "풋대두", "미숙대두"],
+    "Baby corn": ["baby corn", "sweet corn", "corn, sweet", "초당옥수수", "미숙옥수수"],
 }
 
 def _pick(row, aliases):
