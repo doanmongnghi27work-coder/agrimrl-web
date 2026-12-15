@@ -15,6 +15,39 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
+      - name: Inspect FFCR food-type search response
+        run: |
+          python - <<'PY'
+          import urllib.parse
+          import urllib.request
+          import http.cookiejar
+          from bs4 import BeautifulSoup
+
+          jar = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          headers = {"User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml,*/*"}
+          home = "https://db.ffcr.or.jp/front/"
+          opener.open(urllib.request.Request(home, headers=headers), timeout=60).read()
+
+          body = urllib.parse.urlencode({"group_class": "ま"}).encode("utf-8")
+          req = urllib.request.Request(
+              "https://db.ffcr.or.jp/front/?m=f",
+              data=body,
+              headers={**headers, "Content-Type": "application/x-www-form-urlencoded", "Referer": home},
+              method="POST",
+          )
+          with opener.open(req, timeout=60) as resp:
+              html = resp.read().decode("utf-8", errors="replace")
+              print("[FFCR-POST] url=", resp.geturl(), "bytes=", len(html))
+          soup = BeautifulSoup(html, "html.parser")
+          print("[FFCR-POST-TITLE]", soup.title.get_text(" ", strip=True) if soup.title else "")
+          print("[FFCR-POST-H1]", [x.get_text(" ", strip=True) for x in soup.find_all(["h1","h2","h3"])[:20]])
+          print("[FFCR-POST-MANGO]", [x.get_text(" ", strip=True) for x in soup.find_all(string=lambda s: s and "マンゴ" in s)][:30])
+          print("[FFCR-POST-LINKS]", [(a.get_text(" ", strip=True)[:120], a.get("href")) for a in soup.find_all("a", href=True)][:120])
+          print("[FFCR-POST-FORMS]", [str(f)[:3000] for f in soup.find_all("form")][:20])
+          print("[FFCR-POST-DETAIL-SNIPPET]", html[:15000])
+          PY
+
       - name: Run Japan collector
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
