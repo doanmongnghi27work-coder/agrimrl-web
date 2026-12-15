@@ -17,6 +17,8 @@ FFCR_HOME = "https://db.ffcr.or.jp/front/?m=g"
 # Verified official FFCR food-group IDs. Do not substitute a fuzzy-matched group.
 KNOWN_FOOD_GROUP_IDS = {
     "Mango": "11600",
+    # User-verified official FFCR food-group for Edamame / green soybeans.
+    "Edamame": "7600",
 }
 JP_FOOD_GROUP_IDS = os.environ.get("JP_FOOD_GROUP_IDS", "").strip()
 
