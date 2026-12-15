@@ -142,6 +142,7 @@
       const [commDropdownOpen, setCommDropdownOpen] = useState(false);
       const [ingFilterInComm, setIngFilterInComm] = useState("");
       const [onlyBannedInComm, setOnlyBannedInComm] = useState(false);
+      const [onlyRegulatedInComm, setOnlyRegulatedInComm] = useState(true);
       const [commMatrixData, setCommMatrixData] = useState(null);
       const [loadingCommMatrix, setLoadingCommMatrix] = useState(false);
       const [pageSize, setPageSize] = useState(50);
@@ -353,16 +354,24 @@
         const q = normalizeSearch(ingFilterInComm);
         return rows.filter((row) => {
           if (onlyBannedInComm && !row.is_banned_in_vn) return false;
+          if (onlyRegulatedInComm) {
+            const hasExplicitRule = selectedMarkets.some((mCode) => {
+              if (mCode === "VN" && row.is_banned_in_vn) return true;
+              const cell = row.markets?.[mCode];
+              return !!cell && cell.current_mrl !== null && !cell.is_default_mrl;
+            });
+            if (!hasExplicitRule) return false;
+          }
           if (!q) return true;
           const name = normalizeSearch(row.standard_name_en);
           const cas = normalizeSearch(row.cas_number);
           return name.includes(q) || cas.includes(q);
         });
-      }, [commMatrixData, ingFilterInComm, onlyBannedInComm]);
+      }, [commMatrixData, ingFilterInComm, onlyBannedInComm, onlyRegulatedInComm, selectedMarkets]);
 
       useEffect(() => {
         setCurrentPage(1);
-      }, [selectedCommodityId, ingFilterInComm, onlyBannedInComm, pageSize]);
+      }, [selectedCommodityId, ingFilterInComm, onlyBannedInComm, onlyRegulatedInComm, pageSize]);
 
       const totalPages = useMemo(() => {
         if (pageSize === "all") return 1;
@@ -483,11 +492,12 @@
             ? ["Nông sản (VI)", "Nông sản (EN)", "Mã Codex", ...selectedMarkets.map((m) => `${m} (mg/kg)`)]
             : ["Hoạt chất", "Mã CAS", "Cấm VN", ...selectedMarkets.map((m) => `${m} (mg/kg)`)];
 
-        const formatCellCsv = (cell) => {
+        const formatCellCsv = (cell, marketCode, meta) => {
+          if (marketCode === "VN" && meta?.is_banned_in_vn) return "CẤM";
           if (!cell) return "Ngoài DM";
           if (cell.current_mrl === null || (cell.footnotes && cell.footnotes.startsWith("Chưa XĐ"))) return "Chưa XĐ";
-          const base = `${cell.current_mrl}${cell.is_lod ? "*" : ""}`;
-          return cell.is_default_mrl ? `${base} (Mặc định)` : base;
+          if (cell.is_default_mrl) return "Mặc định";
+          return `${cell.current_mrl}${cell.is_lod ? "*" : ""}`;
         };
 
         const rows =
@@ -496,13 +506,13 @@
                 getCommodityVi(r),
                 r.name_en,
                 r.codex_code || "",
-                ...selectedMarkets.map((m) => formatCellCsv(r.markets?.[m])),
+                ...selectedMarkets.map((m) => formatCellCsv(r.markets?.[m], m, matrixData.ingredient)),
               ])
             : filteredCommRows.map((r) => [
                 r.standard_name_en,
                 r.cas_number || "",
                 r.is_banned_in_vn ? "CẤM VN" : "Được phép",
-                ...selectedMarkets.map((m) => formatCellCsv(r.markets?.[m])),
+                ...selectedMarkets.map((m) => formatCellCsv(r.markets?.[m], m, r)),
               ]);
 
         const csvContent =
@@ -526,7 +536,30 @@
         setActiveCell(null);
       }, []);
 
-      const renderMrlCell = (c, rowLabel, colLabel, ingredientName, ingredientSlug) => {
+      const renderMrlCell = (c, rowLabel, colLabel, ingredientName, ingredientSlug, isBannedInVn = false) => {
+        const isBanned = colLabel === "VN" && isBannedInVn;
+        if (isBanned) {
+          return (
+            <td key={colLabel} className="py-2 px-2.5 align-top">
+              <button
+                type="button"
+                onClick={() => setActiveCell({
+                  commodity: rowLabel,
+                  market: colLabel,
+                  ingredient: ingredientName,
+                  ingredientSlug,
+                  is_banned_market: true,
+                  ...(c || {}),
+                })}
+                className="w-full text-left p-1.5 rounded-lg border border-transparent hover:border-rose-300 hover:bg-rose-50/70 focus:outline-none focus:ring-2 focus:ring-rose-500 transition group"
+              >
+                <span className="inline-block px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[11px]">
+                  Cấm
+                </span>
+              </button>
+            </td>
+          );
+        }
         if (!c) {
           return (
             <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-400 italic">
@@ -575,7 +608,7 @@
                   </div>
                   {c.is_default_mrl && (
                     <span className="inline-block mt-0.5 px-1 bg-blue-50 text-blue-700 rounded text-[9px] font-medium">
-                      Mặc định 0.01
+                      Mặc định
                     </span>
                   )}
                   {hasUpcoming && (
@@ -933,6 +966,18 @@
                     </div>
 
                     <div className="lg:col-span-3 flex items-center h-[38px]">
+                      <label className="flex items-center gap-2 cursor-pointer select-none bg-emerald-50/80 border border-emerald-200 px-3 py-2 rounded-lg w-full hover:bg-emerald-100/70 transition">
+                        <input
+                          type="checkbox"
+                          checked={onlyRegulatedInComm}
+                          onChange={(e) => setOnlyRegulatedInComm(e.target.checked)}
+                          className="rounded text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span className="text-xs font-bold text-emerald-800">Chỉ hiển thị các chất được quy định</span>
+                      </label>
+                    </div>
+
+                    <div className="lg:col-span-3 flex items-center h-[38px]">
                       <label className="flex items-center gap-2 cursor-pointer select-none bg-rose-50/80 border border-rose-200 px-3 py-2 rounded-lg w-full hover:bg-rose-100/70 transition">
                         <input
                           type="checkbox"
@@ -1098,7 +1143,8 @@
                                       `${labelVi} (${row.name_en})`,
                                       mCode,
                                       matrixData.ingredient.standard_name_en,
-                                      matrixData.ingredient.slug
+                                      matrixData.ingredient.slug,
+                                      matrixData.ingredient.is_banned_in_vn
                                     )
                                   )}
                                 </tr>
@@ -1226,7 +1272,8 @@
                                     `${getCommodityVi(commMatrixData.commodity)} (${commMatrixData.commodity.name_en})`,
                                     mCode,
                                     row.standard_name_en,
-                                    row.slug
+                                    row.slug,
+                                    row.is_banned_in_vn
                                   )
                                 )}
                               </tr>
@@ -1450,10 +1497,22 @@
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
                   <div>
                     <div className="text-xs text-slate-500 uppercase font-semibold">Mức giới hạn tối đa hiện hành (MRL)</div>
-                    {activeCell.current_mrl === null ? (
+                    {activeCell.is_banned_market ? (
+                      <div className="mt-1">
+                        <span className="px-2.5 py-1 rounded bg-rose-100 text-rose-900 font-bold text-sm">
+                          Cấm
+                        </span>
+                      </div>
+                    ) : activeCell.current_mrl === null ? (
                       <div className="mt-1">
                         <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold text-sm">
                           Chưa XĐ (Chưa quy định MRL riêng)
+                        </span>
+                      </div>
+                    ) : activeCell.is_default_mrl ? (
+                      <div className="flex items-baseline gap-2 mt-1 flex-wrap">
+                        <span className="px-2.5 py-1 rounded bg-blue-100 text-blue-900 font-extrabold text-base">
+                          Mặc định
                         </span>
                       </div>
                     ) : (
