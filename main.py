@@ -615,11 +615,11 @@ async def get_commodity_matrix(
                     ai.standard_name_en,
                     ai.is_banned_in_vn
                 FROM active_ingredients ai
-                WHERE ai.ingredient_id::text IN (SELECT ingredient_id FROM ids)
+                WHERE (%s = FALSE OR ai.ingredient_id::text IN (SELECT ingredient_id FROM ids))
                   AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
                   AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
                 ORDER BY ai.standard_name_en ASC;
-            """, (commodity_id, market_list, market_list, keyword, keyword, keyword, only_banned_vn))
+            """, (only_regulated, commodity_id, market_list, market_list, keyword, keyword, keyword, only_banned_vn))
             ingredient_rows = cur.fetchall()
 
             cur.execute("""
