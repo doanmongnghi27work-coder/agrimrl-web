@@ -1,6 +1,8 @@
 import os
 import re
 import urllib.request
+import urllib.parse
+import http.cookiejar
 from datetime import date, datetime
 from html import unescape
 
@@ -8,7 +10,8 @@ from bs4 import BeautifulSoup
 
 from db_helper import get_db_connection, get_commodity_map, get_or_create_document, get_or_create_ingredient, upsert_mrl_record
 
-FFCR_ROOT = "https://db.ffcr.or.jp/front/?lng=en"
+FFCR_ROOT = "https://db.ffcr.or.jp/front/"
+FFCR_HOME = "https://db.ffcr.or.jp/front/?m=f"
 # Known FFCR food-group page from the Foundation's published search-system documentation.
 # Additional IDs can be supplied as JP_FOOD_GROUP_IDS=Target:Id,Target:Id.
 # Verified official FFCR food-group IDs. Do not substitute a fuzzy-matched group.
@@ -57,13 +60,29 @@ TARGETS = {
     ],
 }
 
-def fetch(url):
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "AgriMRL-JP-Sync/1.1",
+def make_session():
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    return opener
+
+def fetch(opener, url, data=None, referer=None):
+    headers = {
+        "User-Agent": "AgriMRL-JP-Sync/2.0",
         "Accept": "text/html,application/xhtml+xml,*/*",
-    })
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    }
+    if referer:
+        headers["Referer"] = referer
+
+    body = None
+    method = "GET"
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        method = "POST"
+
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    with opener.open(req, timeout=60) as resp:
+        return resp.geturl(), resp.read().decode("utf-8", errors="replace")
 
 def norm(v):
     return re.sub(r"\s+", " ", unescape(str(v or ""))).strip()
