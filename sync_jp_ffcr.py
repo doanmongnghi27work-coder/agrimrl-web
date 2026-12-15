@@ -14,15 +14,44 @@ FFCR_ROOT = "https://db.ffcr.or.jp/front/?lng=en"
 KNOWN_FOOD_GROUP_IDS = {"Mango": "11600"}
 JP_FOOD_GROUP_IDS = os.environ.get("JP_FOOD_GROUP_IDS", "").strip()
 
+# Japan food classification used by the official FFCR Positive List.
+# Important: AgriMRL commodity names are mapped to the Japanese regulatory
+# food-group labels, not translated 1:1 from Vietnamese/English.
 TARGETS = {
-    "Mango": ["Mango", "mango"],
-    "Dragon fruit": ["Dragon fruit", "dragon fruit"],
-    "Passion fruit": ["Passion fruit", "passion fruit"],
-    "Pineapple": ["Pineapple", "pineapple"],
-    "Lime": ["Lime", "lime"],
-    "Banana": ["Banana", "banana"],
-    "Edamame": ["Edamame", "edamame"],
-    "Baby corn": ["Baby corn", "baby corn", "Sweet corn"],
+    "Mango": [
+        "Avocado and mango",
+        "Mango",
+    ],
+    "Dragon fruit": [
+        "Other fruits",
+        "Dragon fruit",
+        "Pitaya",
+    ],
+    "Passion fruit": [
+        "Passion fruit and papaya",
+        "Passion fruit",
+    ],
+    "Pineapple": [
+        "Pineapple",
+    ],
+    "Lime": [
+        "Orange (including navel orange), grapefruit, citrus natsudaidai (whole), lime and lemon",
+        "Lime",
+    ],
+    "Banana": [
+        "Banana",
+    ],
+    "Edamame": [
+        "Green soybeans, kidney beans (immature, with pods) and peas (immature, with pods)",
+        "Green soybeans",
+        "Green soybean",
+        "Edamame",
+    ],
+    "Baby corn": [
+        "Other vegetables",
+        "Baby corn",
+        "Sweet corn",
+    ],
 }
 
 def fetch(url):
