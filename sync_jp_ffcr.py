@@ -13,7 +13,7 @@ FFCR_ROOT = "https://db.ffcr.or.jp/front/?lng=en"
 # Additional IDs can be supplied as JP_FOOD_GROUP_IDS=Target:Id,Target:Id.
 # Verified official FFCR food-group IDs. Do not substitute a fuzzy-matched group.
 KNOWN_FOOD_GROUP_IDS = {
-    "Mango": "7600",
+    "Mango": "11600",
 }
 JP_FOOD_GROUP_IDS = os.environ.get("JP_FOOD_GROUP_IDS", "").strip()
 
