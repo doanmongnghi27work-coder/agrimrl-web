@@ -28,6 +28,22 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Inspect official FFCR Mango page
+        run: |
+          python - <<'PY'
+          import requests
+          from bs4 import BeautifulSoup
+          url = "https://db.ffcr.or.jp/front/food_group_detail?id=7600&lng=en"
+          r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=60, allow_redirects=True)
+          print("[FFCR-HTTP] status=", r.status_code, "url=", r.url, "bytes=", len(r.content), "ctype=", r.headers.get("content-type"))
+          soup = BeautifulSoup(r.text, "html.parser")
+          print("[FFCR-TITLE]", soup.title.get_text(" ", strip=True) if soup.title else "")
+          print("[FFCR-H1]", [h.get_text(" ", strip=True) for h in soup.find_all(["h1","h2","h3"])[:10]])
+          for idx, table in enumerate(soup.find_all("table")[:10], 1):
+              print("[FFCR-TABLE", idx, "]", [x.get_text(" ", strip=True) for x in table.find_all("th")][:12], "rows=", len(table.find_all("tr")))
+          print("[FFCR-TEXT]", soup.get_text(" ", strip=True)[:1200])
+          PY
+
       - name: Sync Japan FFCR
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
