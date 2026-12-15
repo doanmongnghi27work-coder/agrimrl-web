@@ -220,52 +220,84 @@ def validate_food_group_page(opener, url, target):
     return final_url, soup
 
 
-def build_ffcr_pesticide_name_map(opener):
-    """Build exact Japanese -> English pesticide name mapping from FFCR itself."""
-    result = {}
-    english_by_id = {}
-    japanese_by_id = {}
+def resolve_ffcr_english_names(opener, japanese_names, cache):
+    """Resolve only the Japanese pesticide names actually present in the FFCR food-group table."""
+    target_names = {
+        norm(name) for name in japanese_names
+        if norm(name)
+    }
+    unresolved = {name for name in target_names if name not in cache}
+    if not unresolved:
+        return cache
 
-    def post_pesticide_class(value):
+    kana_groups = {
+        "あ": "あ", "か": "か", "さ": "さ", "た": "た", "な": "な",
+        "は": "は", "ま": "ま", "や": "や", "ら": "ら", "わ": "わ",
+    }
+
+    # Build Japanese name -> exact pesticide_detail href from FFCR.
+    jp_links = {}
+    needed_groups = set()
+
+    for name in unresolved:
+        first = name[0]
+        if first in kana_groups:
+            needed_groups.add(kana_groups[first])
+
+    for kana in sorted(needed_groups):
         _, html = fetch(
             opener,
             "https://db.ffcr.or.jp/index.php/../front/?m=p",
-            {"pesticide_class": value},
+            {"pesticide_class": kana},
             referer=FFCR_ROOT,
         )
-        return BeautifulSoup(html, "html.parser")
-
-    soup_en = post_pesticide_class("1")
-    for a in soup_en.find_all("a", href=True):
-        href = a.get("href", "")
-        if "pesticide_detail" not in href or "ex=excel" in href:
-            continue
-        label = norm(a.get_text(" ", strip=True))
-        match = re.search(r"[?&]id=(\d+)", href)
-        if match and label:
-            english_by_id[match.group(1)] = label
-
-    for kana in ("あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ"):
-        soup_jp = post_pesticide_class(kana)
-        for a in soup_jp.find_all("a", href=True):
+        soup = BeautifulSoup(html, "html.parser")
+        for a in soup.find_all("a", href=True):
             href = a.get("href", "")
             if "pesticide_detail" not in href or "ex=excel" in href:
                 continue
             label = norm(a.get_text(" ", strip=True))
-            match = re.search(r"[?&]id=(\d+)", href)
-            if match and label:
-                japanese_by_id[match.group(1)] = label
+            if label and label in unresolved:
+                jp_links[label] = (
+                    "https://db.ffcr.or.jp" + href
+                    if href.startswith("/")
+                    else urllib.parse.urljoin(FFCR_ROOT, href)
+                )
 
-    for pid, jp_name in japanese_by_id.items():
-        en_name = english_by_id.get(pid)
-        if en_name:
-            result[jp_name] = en_name
+    for name in list(unresolved):
+        if name not in jp_links:
+            # Some rows are already English/ASCII names.
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .(),+\-/]*", name):
+                cache[name] = name
+            else:
+                cache[name] = None
+
+    # The detail page is opened in the same session that produced the link.
+    for name, href in jp_links.items():
+        try:
+            _, html = fetch(opener, href, referer="https://db.ffcr.or.jp/front/pesticide_comp")
+            soup = BeautifulSoup(html, "html.parser")
+            text = soup.get_text(" ", strip=True)
+            match = re.search(
+                r"英\s*名\s*[:：]\s*([A-Za-z0-9][A-Za-z0-9 .(),+\-/]*)",
+                text,
+            )
+            english = match.group(1).strip() if match else None
+            cache[name] = english or None
+            if english:
+                print(f"[JP-FFCR] name map: {name} -> {english}")
+            else:
+                print(f"[JP-FFCR] unresolved English name: {name} ({href})")
+        except Exception as exc:
+            cache[name] = None
+            print(f"[JP-FFCR] name mapping failed for {name}: {exc}")
 
     print(
-        f"[JP-FFCR] pesticide name map: English={len(english_by_id)}, "
-        f"Japanese={len(japanese_by_id)}, mapped={len(result)}"
+        f"[JP-FFCR] resolved {sum(1 for n in target_names if cache.get(n))}/"
+        f"{len(target_names)} pesticide names for current group"
     )
-    return result
+    return cache
+
 
 
 def parse_food_group(soup):
@@ -312,7 +344,7 @@ def sync_jp_ffcr():
     print(f"=== JP FFCR MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
     opener = make_session()
     groups = discover_food_groups(opener)
-    pesticide_name_map = build_ffcr_pesticide_name_map(opener)
+    pesticide_name_map = {}
     print(f"[JP-FFCR] Discovered groups: {groups}")
 
     if not groups:
@@ -351,6 +383,11 @@ def sync_jp_ffcr():
                 continue
 
             stats["rows"] += len(rows)
+            pesticide_name_map = resolve_ffcr_english_names(
+                opener,
+                {row["chemical"] for row in rows},
+                pesticide_name_map,
+            )
             comm_obj = comm_map.get(target.lower())
             if not comm_obj:
                 print(f"[JP-FFCR] Commodity not found in AgriMRL mapping: {target}")
