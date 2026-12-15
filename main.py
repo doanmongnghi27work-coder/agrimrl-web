@@ -152,7 +152,7 @@ async def get_market_sources(response: Response):
         "US": {"name": "US eCFR 40 CFR Part 180", "url": "https://www.ecfr.gov/current/title-40/chapter-I/subchapter-E/part-180"},
         "JP": {"name": "Japan Food Chemical Research Foundation", "url": "https://www.ffcr.or.jp/en/zanryu/"},
         "KR": {"name": "MFDS Food Code / Pesticide MRL", "url": "https://www.foodsafetykorea.go.kr/residue/prd/mrls/list.do"},
-        "VN": {"name": "Vietnam Ministry of Health MRL", "url": "https://congbao.chinhphu.vn/tai-ve-van-ban-so-50-2016-tt-byt-22705-17020?format=pdf#page=1"},
+        "VN": {"name": "Việt Nam – 75/2025/TT-BNNMT + 28/2026/TT-BNNMT", "url": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-28-2026-tt-bnnmt-469953.htm"},
         "CN": {"name": "GB 2763-2026", "url": "https://www.aqsc.agri.cn/zlbz/bzgg/202602/P020260225608246362644.pdf"},
         "CODEX": {"name": "Codex Pesticide Database", "url": "https://www.fao.org/fao-who-codexalimentarius/codex-texts/dbs/pestres/en/"},
     }
@@ -571,6 +571,23 @@ async def get_ingredient_matrix(
             }
 
 
+def ensure_market_status_table(conn):
+    """Create the regulatory-status table lazily so the API stays backward-compatible."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS market_ingredient_status (
+                market_code VARCHAR(20) NOT NULL,
+                ingredient_id TEXT NOT NULL,
+                regulation_status VARCHAR(20) NOT NULL,
+                source_document_id TEXT,
+                notes TEXT,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (market_code, ingredient_id)
+            );
+        """)
+    conn.commit()
+
+
 @app.get("/api/v1/commodities/{commodity_id}/matrix")
 async def get_commodity_matrix(
     commodity_id: str,
@@ -584,6 +601,7 @@ async def get_commodity_matrix(
         market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
 
     with db_session() as conn:
+        ensure_market_status_table(conn)
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
