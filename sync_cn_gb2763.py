@@ -19,6 +19,7 @@ PESTICIDE_MASTER_URL = "https://2763.foodvip.net/pesticides.html"
 DOC_NUMBER = "GB 2763-2026"
 
 TARGET_ALIASES = {
+    "Lime": ["青柠", "酸橙", "青檬"],
     "Mango": ["杧果", "芒果"],
     "Dragon fruit": ["火龙果"],
     "Pineapple": ["菠萝"],
