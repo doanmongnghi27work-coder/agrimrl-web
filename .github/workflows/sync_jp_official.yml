@@ -1,0 +1,32 @@
+name: Verify Japan FFCR MRL
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - sync_jp_ffcr.py
+      - .github/workflows/sync_jp_official.yml
+  workflow_dispatch:
+
+jobs:
+  sync-jp:
+    name: Sync Japan official FFCR food groups
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Sync Japan FFCR
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_jp_ffcr.py
