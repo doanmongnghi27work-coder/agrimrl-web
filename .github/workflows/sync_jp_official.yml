@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    # Official FFCR ID-based sync verification
+    # Official FFCR ID-based sync verification v2
 
     steps:
       - name: Checkout repository
