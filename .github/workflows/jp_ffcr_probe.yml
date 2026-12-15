@@ -15,21 +15,21 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe exact FFCR food-group route
+      - name: Probe FFCR English detail route
         run: |
           python - <<'PY'
           import urllib.parse, urllib.request, http.cookiejar
           from bs4 import BeautifulSoup
-
           headers = {
               "User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/158 Safari/537.36",
               "Accept":"text/html,application/xhtml+xml,*/*",
-              "Accept-Language":"ja,en-US;q=0.9,en;q=0.8",
+              "Accept-Language":"en-US,en;q=0.9,ja;q=0.8",
           }
           jar = http.cookiejar.CookieJar()
           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
           root = "https://db.ffcr.or.jp/front/"
           opener.open(urllib.request.Request(root, headers=headers), timeout=60).read()
+
           body = urllib.parse.urlencode({"group_class":"ま"}).encode("utf-8")
           req = urllib.request.Request(
               "https://db.ffcr.or.jp/index.php/../front/?m=g",
@@ -40,31 +40,19 @@ jobs:
           with opener.open(req, timeout=60) as resp:
               html = resp.read().decode("utf-8", errors="replace")
           soup = BeautifulSoup(html, "html.parser")
-          exact = None
-          for a in soup.find_all("a", href=True):
-              if a.get_text(" ", strip=True) == "マンゴー":
-                  exact = a["href"]
-                  break
-          print("[FFCR-EXACT-HREF]", exact)
-          full = "https://db.ffcr.or.jp" + exact
-          req2 = urllib.request.Request(
-              full,
-              headers={
-                  **headers,
-                  "Referer":"https://db.ffcr.or.jp/front/food_group_comp",
-                  "Origin":"https://db.ffcr.or.jp",
-                  "Sec-Fetch-Site":"same-origin",
-                  "Sec-Fetch-Mode":"navigate",
-                  "Sec-Fetch-Dest":"document",
-              },
-          )
-          with opener.open(req2, timeout=60) as resp2:
-              detail = resp2.read().decode("utf-8", errors="replace")
-              print("[FFCR-DETAIL] url=", resp2.geturl(), "bytes=", len(detail))
-          ds = BeautifulSoup(detail, "html.parser")
-          print("[FFCR-DETAIL-TITLE]", ds.title.get_text(" ", strip=True) if ds.title else "")
-          print("[FFCR-DETAIL-TABLES]", [(len(t.find_all("tr")), [h.get_text(" ", strip=True) for h in t.find_all("th")]) for t in ds.find_all("table")[:10]])
-          print("[FFCR-DETAIL-HEAD]", [h.get_text(" ", strip=True) for h in ds.find_all(["h1","h2","h3"])[:10]])
+          exact = next(a["href"] for a in soup.find_all("a", href=True) if a.get_text(" ", strip=True) == "マンゴー")
+          for suffix in ["", "&lng=en", "?lng=en"]:
+              target = "https://db.ffcr.or.jp" + exact + suffix
+              req2 = urllib.request.Request(
+                  target,
+                  headers={**headers, "Referer":"https://db.ffcr.or.jp/front/food_group_comp", "Origin":"https://db.ffcr.or.jp"},
+              )
+              with opener.open(req2, timeout=60) as resp2:
+                  detail = resp2.read().decode("utf-8", errors="replace")
+              ds = BeautifulSoup(detail, "html.parser")
+              tables = [(len(t.find_all("tr")), [h.get_text(" ", strip=True) for h in t.find_all("th")]) for t in ds.find_all("table")[:5]]
+              rows = ds.find_all("table")[0].find_all("tr")[1:4] if ds.find_all("table") else []
+              print("[FFCR-LANG]", suffix, "title=", ds.title.get_text(" ", strip=True) if ds.title else "", "tables=", tables, "sample=", [[x.get_text(" ", strip=True) for x in row.find_all(["td","th"])] for row in rows])
           PY
 
       - name: Run Japan collector
