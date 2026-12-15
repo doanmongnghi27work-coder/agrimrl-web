@@ -153,7 +153,11 @@ def discover_food_groups(opener):
             if not label:
                 continue
 
-            absolute = urllib.parse.urljoin(FFCR_ROOT, href)
+            absolute = (
+                "https://db.ffcr.or.jp" + href
+                if href.startswith("/")
+                else urllib.parse.urljoin(FFCR_ROOT, href)
+            )
             match = re.search(r"[?&]id=(\d+)", absolute)
             group_id = match.group(1) if match else None
             candidates.append((label, absolute, group_id))
@@ -193,8 +197,17 @@ def validate_food_group_page(opener, url, target):
     for candidate in soup.find_all("table"):
         headers = [norm(x.get_text(" ", strip=True)).casefold() for x in candidate.find_all("th")]
         header_text = " ".join(headers)
-        if ("agricultural chemical" in header_text or "農薬" in header_text) and (
-            "mrl" in header_text or "残留" in header_text
+        if (
+            (
+                "agricultural chemical" in header_text
+                or "農薬" in header_text
+                or "品目名" in header_text
+            )
+            and (
+                "mrl" in header_text
+                or "残留" in header_text
+                or "基準値" in header_text
+            )
         ):
             table = candidate
             break
@@ -212,8 +225,17 @@ def parse_food_group(soup):
     for candidate in soup.find_all("table"):
         headers = [norm(x.get_text(" ", strip=True)).casefold() for x in candidate.find_all("th")]
         header_text = " ".join(headers)
-        if ("agricultural chemical" in header_text or "農薬" in header_text) and (
-            "mrl" in header_text or "残留" in header_text
+        if (
+            (
+                "agricultural chemical" in header_text
+                or "農薬" in header_text
+                or "品目名" in header_text
+            )
+            and (
+                "mrl" in header_text
+                or "残留" in header_text
+                or "基準値" in header_text
+            )
         ):
             table = candidate
             break
@@ -226,7 +248,7 @@ def parse_food_group(soup):
         cells = [norm(td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
         if len(cells) < 5:
             continue
-        if cells[0].casefold() in {"agricultural chemical", "農薬"}:
+        if cells[0].casefold() in {"agricultural chemical", "農薬", "品目名"}:
             continue
         rows.append({
             "chemical": cells[0],
