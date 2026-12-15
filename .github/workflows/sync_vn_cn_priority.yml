@@ -26,6 +26,12 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Sync Vietnam regulatory allowed/banned status
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_vn_status.py
+
       - name: Sync Vietnam MRL
         continue-on-error: true
         env:
