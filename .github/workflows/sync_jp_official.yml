@@ -47,6 +47,10 @@ jobs:
           for idx, table in enumerate(soup.find_all("table")[:10], 1):
               print("[FFCR-TABLE", idx, "]", [x.get_text(" ", strip=True) for x in table.find_all("th")][:12], "rows=", len(table.find_all("tr")))
           print("[FFCR-TEXT]", soup.get_text(" ", strip=True)[:1200])
+          print("[FFCR-FORMS]", [(f.get("method"), f.get("action"), [(i.get("name"), i.get("value"), i.get("type")) for i in f.find_all("input")[:20]]) for f in soup.find_all("form")])
+          print("[FFCR-LINKS]", [(a.get_text(" ", strip=True)[:80], a.get("href")) for a in soup.find_all("a", href=True) if any(k in (a.get_text(" ", strip=True)+a.get("href","")).lower() for k in ["food_group","excel","download","mango"])][:80])
+          print("[FFCR-SCRIPTS]", [s.get("src") for s in soup.find_all("script") if s.get("src")][:80])
+
           PY
 
       - name: Sync Japan FFCR
