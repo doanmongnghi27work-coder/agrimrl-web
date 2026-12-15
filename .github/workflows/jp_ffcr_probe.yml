@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe FFCR searchGroup flow
+      - name: Probe exact FFCR food-group route
         run: |
           python - <<'PY'
           import urllib.parse, urllib.request, http.cookiejar
@@ -26,34 +26,45 @@ jobs:
               "Accept":"text/html,application/xhtml+xml,*/*",
               "Accept-Language":"ja,en-US;q=0.9,en;q=0.8",
           }
-
-          for value in ["c1", "c3", "ま"]:
-              jar = http.cookiejar.CookieJar()
-              opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-              home = "https://db.ffcr.or.jp/front/"
-              opener.open(urllib.request.Request(home, headers=headers), timeout=60).read()
-
-              body = urllib.parse.urlencode({"group_class": value}).encode("utf-8")
-              req = urllib.request.Request(
-                  "https://db.ffcr.or.jp/index.php/../front/?m=g",
-                  data=body,
-                  headers={
-                      **headers,
-                      "Content-Type":"application/x-www-form-urlencoded",
-                      "Referer":home,
-                      "Origin":"https://db.ffcr.or.jp",
-                  },
-                  method="POST",
-              )
-              with opener.open(req, timeout=60) as resp:
-                  html = resp.read().decode("utf-8", errors="replace")
-                  final = resp.geturl()
-
-              soup = BeautifulSoup(html, "html.parser")
-              warn = [x.get_text(" ", strip=True) for x in soup.select(".warnings, .error, .notice")][:10]
-              mango = [x.get_text(" ", strip=True) for x in soup.find_all(string=lambda s: s and "マンゴ" in s)][:20]
-              links = [(a.get_text(" ", strip=True), a.get("href")) for a in soup.find_all("a", href=True) if "food_group_detail" in a.get("href","")][:80]
-              print("[GROUP-POST]", value, "=>", final, "bytes=",len(html), "warn=",warn, "mango=",mango, "links=",links)
+          jar = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          root = "https://db.ffcr.or.jp/front/"
+          opener.open(urllib.request.Request(root, headers=headers), timeout=60).read()
+          body = urllib.parse.urlencode({"group_class":"ま"}).encode("utf-8")
+          req = urllib.request.Request(
+              "https://db.ffcr.or.jp/index.php/../front/?m=g",
+              data=body,
+              headers={**headers, "Content-Type":"application/x-www-form-urlencoded", "Referer":root, "Origin":"https://db.ffcr.or.jp"},
+              method="POST",
+          )
+          with opener.open(req, timeout=60) as resp:
+              html = resp.read().decode("utf-8", errors="replace")
+          soup = BeautifulSoup(html, "html.parser")
+          exact = None
+          for a in soup.find_all("a", href=True):
+              if a.get_text(" ", strip=True) == "マンゴー":
+                  exact = a["href"]
+                  break
+          print("[FFCR-EXACT-HREF]", exact)
+          full = "https://db.ffcr.or.jp" + exact
+          req2 = urllib.request.Request(
+              full,
+              headers={
+                  **headers,
+                  "Referer":"https://db.ffcr.or.jp/front/food_group_comp",
+                  "Origin":"https://db.ffcr.or.jp",
+                  "Sec-Fetch-Site":"same-origin",
+                  "Sec-Fetch-Mode":"navigate",
+                  "Sec-Fetch-Dest":"document",
+              },
+          )
+          with opener.open(req2, timeout=60) as resp2:
+              detail = resp2.read().decode("utf-8", errors="replace")
+              print("[FFCR-DETAIL] url=", resp2.geturl(), "bytes=", len(detail))
+          ds = BeautifulSoup(detail, "html.parser")
+          print("[FFCR-DETAIL-TITLE]", ds.title.get_text(" ", strip=True) if ds.title else "")
+          print("[FFCR-DETAIL-TABLES]", [(len(t.find_all("tr")), [h.get_text(" ", strip=True) for h in t.find_all("th")]) for t in ds.find_all("table")[:10]])
+          print("[FFCR-DETAIL-HEAD]", [h.get_text(" ", strip=True) for h in ds.find_all(["h1","h2","h3"])[:10]])
           PY
 
       - name: Run Japan collector
