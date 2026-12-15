@@ -106,16 +106,18 @@ def parse_future(raw):
 
 def discover_food_groups(opener):
     result = {}
-    configured = {}
+    configured_ids = {}
     if JP_FOOD_GROUP_IDS:
         for item in JP_FOOD_GROUP_IDS.split(","):
             if ":" in item:
                 target, ident = item.split(":", 1)
-                configured[target.strip()] = ident.strip()
+                configured_ids[target.strip()] = ident.strip()
 
-    configured.update({k: v for k, v in KNOWN_FOOD_GROUP_IDS.items() if k not in configured})
+    configured_ids.update({
+        k: v for k, v in KNOWN_FOOD_GROUP_IDS.items()
+        if k not in configured_ids
+    })
 
-    # FFCR's current site requires the search form/session flow.
     fetch(opener, FFCR_ROOT)
 
     kana_groups = {
@@ -129,16 +131,7 @@ def discover_food_groups(opener):
         "Baby corn": "や",
     }
 
-    # Use the verified Mango ID only as a preferred target. All other commodities
-    # are resolved from FFCR's own Food Types search results.
-    for target, ident in configured.items():
-        if target in TARGETS and ident.isdigit():
-            result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}"
-
-    for target in TARGETS:
-        if target in result:
-            continue
-
+    for target, aliases in TARGETS.items():
         kana = kana_groups.get(target)
         if not kana:
             continue
@@ -159,14 +152,30 @@ def discover_food_groups(opener):
             label = norm(a.get_text(" ", strip=True))
             if not label:
                 continue
-            candidates.append((label, urllib.parse.urljoin(FFCR_ROOT, href)))
 
-        aliases = [norm(x).casefold() for x in TARGETS[target]]
+            absolute = urllib.parse.urljoin(FFCR_ROOT, href)
+            match = re.search(r"[?&]id=(\d+)", absolute)
+            group_id = match.group(1) if match else None
+            candidates.append((label, absolute, group_id))
+
+        preferred_id = configured_ids.get(target)
+        preferred = [
+            item for item in candidates
+            if preferred_id and item[2] == preferred_id
+        ]
+        if preferred:
+            result[target] = preferred[0][1]
+            print(f"[JP-FFCR] {target}: verified official group id={preferred_id} via FFCR form search")
+            continue
+
+        alias_cf = [norm(x).casefold() for x in aliases]
         exact = [
             item for item in candidates
-            if any(item[0].casefold() == alias or alias in item[0].casefold() for alias in aliases)
+            if any(
+                item[0].casefold() == alias or alias in item[0].casefold()
+                for alias in alias_cf
+            )
         ]
-
         if exact:
             exact.sort(key=lambda item: (len(item[0]), item[0]))
             result[target] = exact[0][1]
