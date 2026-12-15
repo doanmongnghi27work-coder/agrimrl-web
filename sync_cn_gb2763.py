@@ -19,7 +19,6 @@ PESTICIDE_MASTER_URL = "https://2763.foodvip.net/pesticides.html"
 DOC_NUMBER = "GB 2763-2026"
 
 TARGET_ALIASES = {
-    "Lime": ["青柠", "酸橙", "青檬"],
     "Mango": ["杧果", "芒果"],
     "Dragon fruit": ["火龙果"],
     "Pineapple": ["菠萝"],
@@ -60,8 +59,23 @@ def parse_mrl(v):
     return float(m.group(1)) if m else None
 
 def discover_pages():
-    # Exact 2026 food-page URLs above are the primary source.
-    return dict(KNOWN_URLS)
+    pages = dict(KNOWN_URLS)
+    try:
+        soup = BeautifulSoup(fetch(DATA_INDEX_URL), "html.parser")
+        for a in soup.find_all("a", href=True):
+            label = normalize(a.get_text(" ", strip=True))
+            href = a["href"]
+            if href.startswith("/"):
+                href = "https://2763.foodvip.net" + href
+            if "/category/limit/" not in href:
+                continue
+            low = label.casefold()
+            for target, aliases in TARGET_ALIASES.items():
+                if any(alias.casefold() in low for alias in aliases):
+                    pages[target] = href
+    except Exception as exc:
+        print(f"[CN-GB2763] Category index discovery failed: {exc}")
+    return pages
 
 
 def discover_pesticide_master():
@@ -162,7 +176,7 @@ def sync_cn_gb2763():
                     valid_from="2026-03-01",
                     document_id=doc_id,
                     residue_definition=name,
-                    footnotes=f"GB 2763-2026; target={target}; mirror_row={row['cn_name']}",
+                    footnotes=f"GB 2763-2026; target={target}; source_food={row['cn_name']}; source=GB 2763-2026 mirror cross-check",
                 )
                 if result == "updated":
                     stats["updated"] += 1
