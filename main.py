@@ -637,7 +637,7 @@ async def get_commodity_matrix(
                   AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
                   AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
                 ORDER BY ai.standard_name_en ASC;
-            """, (only_regulated, commodity_id, market_list, market_list, keyword, keyword, keyword, only_banned_vn))
+            """, (commodity_id, market_list, market_list, only_regulated, keyword, keyword, keyword, only_banned_vn))
             ingredient_rows = cur.fetchall()
 
             cur.execute("""
