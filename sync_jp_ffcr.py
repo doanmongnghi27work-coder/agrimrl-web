@@ -239,10 +239,32 @@ def resolve_ffcr_english_names(opener, japanese_names, cache):
     jp_links = {}
     needed_groups = set()
 
+    def kana_group_for_char(ch):
+        # FFCR groups are written in Japanese kana; normalize Katakana to Hiragana.
+        code = ord(ch)
+        if 0x30A1 <= code <= 0x30F6:
+            ch = chr(code - 0x60)
+        group_chars = {
+            "あ": "あいうえお",
+            "か": "かきくけこがぎぐげご",
+            "さ": "さしすせそざじずぜぞ",
+            "た": "たちつてとだぢづでど",
+            "な": "なにぬねの",
+            "は": "はひふへほばびぶべぼぱぴぷぺぽ",
+            "ま": "まみむめも",
+            "や": "やゆよ",
+            "ら": "らりるれろ",
+            "わ": "わをん",
+        }
+        for group, chars in group_chars.items():
+            if ch in chars:
+                return group
+        return None
+
     for name in unresolved:
-        first = name[0]
-        if first in kana_groups:
-            needed_groups.add(kana_groups[first])
+        group = kana_group_for_char(name[0])
+        if group:
+            needed_groups.add(group)
 
     for kana in sorted(needed_groups):
         _, html = fetch(
@@ -405,7 +427,7 @@ def sync_jp_ffcr():
             for row in rows:
                 chemical_ja = norm(row["chemical"])
                 chemical = pesticide_name_map.get(chemical_ja) or chemical_ja
-                if not chemical or not make_slug(chemical):
+                if not chemical:
                     print(f"[JP-FFCR] SKIP unresolved pesticide name: {chemical_ja}")
                     stats["skipped"] += 1
                     continue
