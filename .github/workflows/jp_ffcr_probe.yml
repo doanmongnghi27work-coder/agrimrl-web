@@ -15,40 +15,47 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Inspect FFCR food-type search response
+      - name: Probe FFCR form request variants
         run: |
           python - <<'PY'
-          import urllib.parse
-          import urllib.request
-          import http.cookiejar
+          import urllib.parse, urllib.request, http.cookiejar
           from bs4 import BeautifulSoup
 
-          jar = http.cookiejar.CookieJar()
-          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-          headers = {"User-Agent": "Mozilla/5.0", "Accept": "text/html,application/xhtml+xml,*/*"}
-          home = "https://db.ffcr.or.jp/front/"
+          headers = {"User-Agent":"Mozilla/5.0","Accept":"text/html,application/xhtml+xml,*/*"}
+          variants = [
+              ("/index.php/../front/?m=f", {"group_class":"c1"}),
+              ("/index.php/../front/?m=f", {"group_class":"ま"}),
+              ("/index.php/../front/?m=f", {"group_class":"c1","pesticide_class":"1"}),
+              ("/index.php/../front/?m=f", {"group_class":"ま","pesticide_class":"1"}),
+              ("/front/?m=f", {"group_class":"c1"}),
+              ("/front/?m=f", {"group_class":"ま"}),
+              ("/front/", {"group_class":"c1","m":"f"}),
+              ("/front/", {"group_class":"ま","m":"f"}),
+          ]
 
-          def post(value):
-              opener.open(urllib.request.Request(home, headers=headers), timeout=60).read()
-              body = urllib.parse.urlencode({"group_class": value}).encode("utf-8")
+          for path, data in variants:
+              jar = http.cookiejar.CookieJar()
+              opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+              home = "https://db.ffcr.or.jp/front/"
+              opener.open(urllib.request.Request(home, headers=headers), timeout=30).read()
+
+              body = urllib.parse.urlencode(data).encode("utf-8")
+              url = "https://db.ffcr.or.jp" + path
               req = urllib.request.Request(
-                  "https://db.ffcr.or.jp/front/?m=f",
+                  url,
                   data=body,
-                  headers={**headers, "Content-Type": "application/x-www-form-urlencoded", "Referer": home},
+                  headers={**headers, "Content-Type":"application/x-www-form-urlencoded", "Referer":home},
                   method="POST",
               )
-              with opener.open(req, timeout=60) as resp:
+              with opener.open(req, timeout=30) as resp:
                   html = resp.read().decode("utf-8", errors="replace")
-                  print("\n[FFCR-POST]", value, "url=", resp.geturl(), "bytes=", len(html))
-              soup = BeautifulSoup(html, "html.parser")
-              print("[FFCR-TITLE]", soup.title.get_text(" ", strip=True) if soup.title else "")
-              print("[FFCR-H1]", [x.get_text(" ", strip=True) for x in soup.find_all(["h1","h2","h3"])[:12]])
-              print("[FFCR-MANGO]", [x.get_text(" ", strip=True) for x in soup.find_all(string=lambda s: s and "マンゴ" in s)][:20])
-              print("[FFCR-DETAIL-LINKS]", [(a.get_text(" ", strip=True), a.get("href")) for a in soup.find_all("a", href=True) if "food_group_detail" in a.get("href","")][:60])
-              print("[FFCR-WARN]", [x.get_text(" ", strip=True) for x in soup.select(".warnings, .error, .notice")][:20])
+                  final = resp.geturl()
 
-          for value in ["c1", "ま"]:
-              post(value)
+              soup = BeautifulSoup(html, "html.parser")
+              warn = [x.get_text(" ", strip=True) for x in soup.select(".warnings, .error, .notice")]
+              mango = [x.get_text(" ", strip=True) for x in soup.find_all(string=lambda s: s and "マンゴ" in s)][:10]
+              links = [(a.get_text(" ", strip=True)[:100], a.get("href")) for a in soup.find_all("a", href=True) if "food_group_detail" in a.get("href","")][:20]
+              print("[VARIANT]", path, data, "=>", final, "bytes=",len(html), "warn=",warn, "mango=",mango, "links=",links)
           PY
 
       - name: Run Japan collector
