@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe FFCR pesticide pagination
+      - name: Probe FFCR exact Edamame group and English pesticide list
         run: |
           python - <<'PY'
           import urllib.parse, urllib.request, http.cookiejar
@@ -27,7 +27,38 @@ jobs:
           root="https://db.ffcr.or.jp/front/"
           opener.open(urllib.request.Request(root,headers=headers),timeout=60).read()
 
-          body=urllib.parse.urlencode({"pesticide_class":"あ"}).encode()
+          # 1) Official Food Types search -> exact group id 7600.
+          body=urllib.parse.urlencode({"group_class":"あ"}).encode()
+          req=urllib.request.Request(
+              "https://db.ffcr.or.jp/index.php/../front/?m=g",
+              data=body,
+              headers={**headers,"Content-Type":"application/x-www-form-urlencoded","Referer":root},
+              method="POST",
+          )
+          with opener.open(req,timeout=60) as resp:
+              comp=resp.read().decode("utf-8",errors="replace")
+              comp_url=resp.geturl()
+          soup=BeautifulSoup(comp,"html.parser")
+          hrefs=[(a.get_text(" ",strip=True),a.get("href")) for a in soup.find_all("a",href=True) if "food_group_detail" in a.get("href","")]
+          ed=[x for x in hrefs if "id=7600" in x[1]]
+          print("[EDAMAME-GROUP]",ed)
+
+          if not ed:
+              raise SystemExit("Food group 7600 not found in FFCR search result")
+
+          detail_url="https://db.ffcr.or.jp"+ed[0][1]
+          with opener.open(urllib.request.Request(detail_url,headers={**headers,"Referer":comp_url}),timeout=60) as resp:
+              detail=resp.read().decode("utf-8",errors="replace")
+          ds=BeautifulSoup(detail,"html.parser")
+          tables=ds.find_all("table")
+          for idx,t in enumerate(tables[:5],1):
+              rows=t.find_all("tr")
+              print("[EDAMAME-TABLE]",idx,"headers=",[h.get_text(" ",strip=True) for h in t.find_all("th")],"rows=",len(rows))
+              if idx==1:
+                  print("[EDAMAME-SAMPLE]",[[x.get_text(" ",strip=True) for x in tr.find_all(["td","th"])] for tr in rows[1:8]])
+
+          # 2) FFCR English pesticide list.
+          body=urllib.parse.urlencode({"pesticide_class":"1"}).encode()
           req=urllib.request.Request(
               "https://db.ffcr.or.jp/index.php/../front/?m=p",
               data=body,
@@ -35,11 +66,13 @@ jobs:
               method="POST",
           )
           with opener.open(req,timeout=60) as resp:
-              html=resp.read().decode("utf-8",errors="replace")
-          soup=BeautifulSoup(html,"html.parser")
-          links=[(a.get_text(" ",strip=True),a.get("href")) for a in soup.find_all("a",href=True)]
-          print("[PAGINATION]", [x for x in links if any(k in (x[0]+str(x[1])).lower() for k in ["次","next","page","&p=","page="])][:100])
-          print("[ALL-HREFS]", links[-120:])
+              en=resp.read().decode("utf-8",errors="replace")
+              en_url=resp.geturl()
+          es=BeautifulSoup(en,"html.parser")
+          enlinks=[a for a in es.find_all("a",href=True) if "pesticide_detail" in a.get("href","") and "ex=excel" not in a.get("href","")]
+          page_links=[(a.get_text(" ",strip=True),a.get("href")) for a in es.find_all("a",href=True) if "page" in a.get("href","").lower() or "次" in a.get_text(" ",strip=True)]
+          print("[EN-LIST]",en_url,"count=",len(enlinks),"sample=",[(a.get_text(" ",strip=True),a.get("href")) for a in enlinks[:20]])
+          print("[EN-PAGE-LINKS]",page_links[:50])
           PY
 
       # Collector intentionally disabled in this probe; this workflow inspects source behavior only.
