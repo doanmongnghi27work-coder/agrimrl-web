@@ -17,22 +17,32 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
+    .pdf-only { display: none; }
     @media print {
-      @page { size: A4 landscape; margin: 10mm; }
+      @page { size: A4 landscape; margin: 8mm; }
       body { background: #fff !important; color: #111827 !important; }
-      .no-print { display: none !important; }
-      .print-documents { display: block !important; }
-      .print-documents .overflow-y-auto { max-height: none !important; overflow: visible !important; }
-      .print-documents .divide-y > * { break-inside: avoid; page-break-inside: avoid; }
-      .print-documents a { color: #166534 !important; text-decoration: none !important; }
-      .print-source-url { display: block !important; margin-top: 2px; font-size: 7pt; color: #64748b !important; word-break: break-all; }
-      .print-table-wrap { overflow: visible !important; max-height: none !important; }
-      .print-table-wrap table { width: 100% !important; font-size: 8pt !important; }
-      .print-table-wrap th, .print-table-wrap td { padding: 4px 5px !important; }
-      .print-title { display: block !important; }
-      .print-document-heading { display: block !important; margin-top: 10px; margin-bottom: 4px; font-size: 12pt; font-weight: 700; }
+      body > #root > * { display: none !important; }
+      .pdf-only { display: block !important; width: 100%; font-family: Arial, sans-serif; }
+      .pdf-title { font-size: 16pt; font-weight: 800; text-align: center; margin-bottom: 2mm; }
+      .pdf-subtitle { font-size: 8.5pt; color: #475569; text-align: center; margin-bottom: 5mm; }
+      .pdf-section-title { font-size: 10.5pt; font-weight: 800; margin: 4mm 0 2mm; padding-bottom: 1.2mm; border-bottom: 1px solid #cbd5e1; }
+      .pdf-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7pt; }
+      .pdf-table th, .pdf-table td { border: 1px solid #cbd5e1; padding: 2.1mm 1.6mm; vertical-align: middle; overflow-wrap: anywhere; }
+      .pdf-table th { background: #f1f5f9; font-weight: 800; text-align: center; }
+      .pdf-table th:first-child { width: 31%; text-align: left; }
+      .pdf-table td:first-child { font-weight: 600; }
+      .pdf-status-muted { color: #94a3b8; }
+      .pdf-status-na { color: #b45309; font-weight: 700; }
+      .pdf-status-ban { color: #b91c1c; font-weight: 800; }
+      .pdf-doc { break-inside: avoid; page-break-inside: avoid; border: 1px solid #cbd5e1; padding: 3mm; margin-bottom: 3mm; }
+      .pdf-doc-head { display: flex; justify-content: space-between; gap: 6mm; font-weight: 800; }
+      .pdf-doc-market { color: #047857; }
+      .pdf-doc-date { color: #475569; font-size: 8pt; }
+      .pdf-doc-number { font-size: 9pt; font-weight: 800; margin-top: 1mm; }
+      .pdf-doc-title { font-size: 8.5pt; margin-top: 1mm; }
+      .pdf-doc-url { font-size: 6.5pt; color: #64748b; margin-top: 1.5mm; word-break: break-all; }
+      .pdf-footer { margin-top: 4mm; font-size: 7pt; color: #64748b; }
     }
-    .print-title { display: none; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased">
@@ -1479,7 +1489,7 @@
               </div>
 
               {/* RIGHT COLUMN: REGULATORY DOCUMENTS SCOPED TO SELECTED COMPOUND / COMMODITY */}
-              <aside className="print-documents lg:col-span-3 space-y-4">
+              <aside className="no-print lg:col-span-3 space-y-4">
                 {docsError && (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
                     {docsError}
@@ -1602,6 +1612,101 @@
               </aside>
             </div>
           </main>
+
+          <section className="pdf-only" aria-hidden="true">
+            <div className="pdf-title">AgriMRL — {currentSubjectName}</div>
+            <div className="pdf-subtitle">
+              Thị trường: {selectedMarkets.map((m) => MARKET_MAP[m]?.short || m).join(" · ")}
+              {" · "}
+              Ngày xuất: {new Date().toLocaleDateString("vi-VN")}
+            </div>
+
+            <div className="pdf-section-title">
+              {viewMode === "commodity"
+                ? `Danh sách hoạt chất — ${getCommodityVi(commMatrixData?.commodity)}`
+                : `Ma trận MRL — ${currentSubjectName}`}
+            </div>
+
+            <table className="pdf-table">
+              <thead>
+                <tr>
+                  {viewMode === "commodity" ? (
+                    <>
+                      <th>Hoạt chất</th>
+                      <th>CAS</th>
+                      {selectedMarkets.map((m) => <th key={m}>{MARKET_MAP[m]?.short || m}</th>)}
+                    </>
+                  ) : (
+                    <>
+                      <th>Nông sản</th>
+                      <th>Codex</th>
+                      {selectedMarkets.map((m) => <th key={m}>{MARKET_MAP[m]?.short || m}</th>)}
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {viewMode === "commodity"
+                  ? filteredCommRows.map((r) => (
+                      <tr key={r.ingredient_id || r.slug}>
+                        <td>{r.standard_name_en}</td>
+                        <td>{r.cas_number || ""}</td>
+                        {selectedMarkets.map((m) => {
+                          const cell = r.markets?.[m];
+                          const value =
+                            m === "VN" && r.is_banned_in_vn ? "Cấm" :
+                            !cell ? "" :
+                            cell.market_status === "allowed" && cell.current_mrl === null ? "Chưa XĐ" :
+                            cell.market_status === "banned" ? "Cấm" :
+                            cell.is_default_mrl ? "" :
+                            `${cell.current_mrl}${cell.is_lod ? "*" : ""}`;
+                          const cls = value === "Cấm" ? "pdf-status-ban" : value === "Chưa XĐ" ? "pdf-status-na" : value === "" ? "pdf-status-muted" : "";
+                          return <td key={m} className={cls}>{value}</td>;
+                        })}
+                      </tr>
+                    ))
+                  : (matrixData?.matrix || []).map((r) => (
+                      <tr key={r.commodity_id}>
+                        <td>{getCommodityVi(r)}</td>
+                        <td>{r.codex_code || ""}</td>
+                        {selectedMarkets.map((m) => {
+                          const cell = r.markets?.[m];
+                          const value =
+                            !cell ? "" :
+                            cell.market_status === "allowed" && cell.current_mrl === null ? "Chưa XĐ" :
+                            cell.market_status === "banned" ? "Cấm" :
+                            cell.is_default_mrl ? "" :
+                            `${cell.current_mrl}${cell.is_lod ? "*" : ""}`;
+                          const cls = value === "Cấm" ? "pdf-status-ban" : value === "Chưa XĐ" ? "pdf-status-na" : value === "" ? "pdf-status-muted" : "";
+                          return <td key={m} className={cls}>{value}</td>;
+                        })}
+                      </tr>
+                    ))}
+              </tbody>
+            </table>
+
+            <div className="pdf-section-title">Văn bản sắp công bố</div>
+            {(apiDocs.upcoming || []).length === 0 ? (
+              <div className="pdf-doc">Không có văn bản sắp công bố liên quan đến nội dung đang tra cứu.</div>
+            ) : (
+              apiDocs.upcoming.map((doc) => (
+                <div className="pdf-doc" key={doc.document_id}>
+                  <div className="pdf-doc-head">
+                    <span className="pdf-doc-market">{doc.market_code}</span>
+                    <span className="pdf-doc-date">Áp dụng: {doc.effective_date || "Chưa xác định"}</span>
+                  </div>
+                  <div className="pdf-doc-number">{doc.document_number}</div>
+                  <div className="pdf-doc-title">{doc.title}</div>
+                  {doc.ai_summary_vi && <div className="pdf-doc-title">{doc.ai_summary_vi}</div>}
+                  {doc.source_url && <div className="pdf-doc-url">{doc.source_url}</div>}
+                </div>
+              ))
+            )}
+
+            <div className="pdf-footer">
+              Quy ước: số = MRL riêng; “Chưa XĐ” = được phép nhưng chưa có MRL riêng; ô trống = không có quy định riêng hoặc chỉ có mức mặc định; “Cấm” = không được phép.
+            </div>
+          </section>
 
           {/* Footer with stats & disclaimer */}
           <footer className="no-print bg-white border-t border-slate-200 mt-6">
