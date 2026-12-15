@@ -54,7 +54,4 @@ jobs:
           print("[PEST-DETAIL-LINKS]",[(a.get_text(" ",strip=True),a.get("href")) for a in ds.find_all("a",href=True) if "pesticide_detail" in a.get("href","")][:50])
           PY
 
-      - name: Run Japan collector
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python sync_jp_ffcr.py
+      # Collector intentionally disabled in this probe; this workflow inspects source behavior only.
