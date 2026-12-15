@@ -104,7 +104,7 @@ def parse_future(raw):
         return val, None
     return val, m.group(1).replace(".", "-").replace("/", "-")
 
-def discover_food_groups():
+def discover_food_groups(opener):
     result = {}
     configured = {}
     if JP_FOOD_GROUP_IDS:
@@ -112,57 +112,127 @@ def discover_food_groups():
             if ":" in item:
                 target, ident = item.split(":", 1)
                 configured[target.strip()] = ident.strip()
+
     configured.update({k: v for k, v in KNOWN_FOOD_GROUP_IDS.items() if k not in configured})
 
+    # FFCR's current site requires the search form/session flow.
+    fetch(opener, FFCR_ROOT)
+
+    kana_groups = {
+        "Mango": "ま",
+        "Dragon fruit": "た",
+        "Passion fruit": "は",
+        "Pineapple": "は",
+        "Lime": "ら",
+        "Banana": "は",
+        "Edamame": "あ",
+        "Baby corn": "や",
+    }
+
+    # Use the verified Mango ID only as a preferred target. All other commodities
+    # are resolved from FFCR's own Food Types search results.
     for target, ident in configured.items():
-        if target not in TARGETS or not ident.isdigit():
+        if target in TARGETS and ident.isdigit():
+            result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}"
+
+    for target in TARGETS:
+        if target in result:
             continue
-        result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}&lng=en"
+
+        kana = kana_groups.get(target)
+        if not kana:
+            continue
+
+        _, html = fetch(
+            opener,
+            FFCR_HOME,
+            {"group_class": kana},
+            referer=FFCR_ROOT,
+        )
+        soup = BeautifulSoup(html, "html.parser")
+
+        candidates = []
+        for a in soup.find_all("a", href=True):
+            href = a.get("href", "")
+            if "food_group_detail" not in href:
+                continue
+            label = norm(a.get_text(" ", strip=True))
+            if not label:
+                continue
+            candidates.append((label, urllib.parse.urljoin(FFCR_ROOT, href)))
+
+        aliases = [norm(x).casefold() for x in TARGETS[target]]
+        exact = [
+            item for item in candidates
+            if any(item[0].casefold() == alias or alias in item[0].casefold() for alias in aliases)
+        ]
+
+        if exact:
+            exact.sort(key=lambda item: (len(item[0]), item[0]))
+            result[target] = exact[0][1]
+
     return result
 
-def validate_food_group_page(url, target):
+def validate_food_group_page(opener, url, target):
     if "food_group_detail?id=" not in url:
         raise ValueError(f"Invalid FFCR food-group URL for {target}: {url}")
-    html = fetch(url)
+
+    final_url, html = fetch(opener, url, referer=FFCR_HOME)
     soup = BeautifulSoup(html, "html.parser")
+
     table = None
     for candidate in soup.find_all("table"):
-        headers = [norm(x.get_text(" ", strip=True)).lower() for x in candidate.find_all("th")]
-        if headers and "agricultural chemical" in " ".join(headers):
+        headers = [norm(x.get_text(" ", strip=True)).casefold() for x in candidate.find_all("th")]
+        header_text = " ".join(headers)
+        if ("agricultural chemical" in header_text or "農薬" in header_text) and (
+            "mrl" in header_text or "残留" in header_text
+        ):
             table = candidate
             break
+
     if table is None:
         raise ValueError(
-            f"FFCR food-group {url} did not expose the Agricultural Chemical MRL table."
+            f"FFCR food-group {target} resolved to {final_url} but did not expose the MRL table."
         )
-    return soup
+
+    return final_url, soup
 
 
 def parse_food_group(soup):
     table = None
     for candidate in soup.find_all("table"):
-        headers = [norm(x.get_text(" ", strip=True)).lower() for x in candidate.find_all("th")]
-        if headers and "agricultural chemical" in " ".join(headers):
+        headers = [norm(x.get_text(" ", strip=True)).casefold() for x in candidate.find_all("th")]
+        header_text = " ".join(headers)
+        if ("agricultural chemical" in header_text or "農薬" in header_text) and (
+            "mrl" in header_text or "残留" in header_text
+        ):
             table = candidate
             break
+
     if not table:
         return []
+
     rows = []
     for tr in table.find_all("tr"):
         cells = [norm(td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
-        if len(cells) >= 5 and cells[0].lower() != "agricultural chemical":
-            rows.append({
-                "chemical": cells[0],
-                "mrl": cells[1],
-                "basis": cells[2],
-                "note": cells[3],
-                "future": cells[4],
-            })
+        if len(cells) < 5:
+            continue
+        if cells[0].casefold() in {"agricultural chemical", "農薬"}:
+            continue
+        rows.append({
+            "chemical": cells[0],
+            "mrl": cells[1],
+            "basis": cells[2],
+            "note": cells[3],
+            "future": cells[4],
+        })
     return rows
+
 
 def sync_jp_ffcr():
     print(f"=== JP FFCR MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
-    groups = discover_food_groups()
+    opener = make_session()
+    groups = discover_food_groups(opener)
     print(f"[JP-FFCR] Discovered groups: {groups}")
 
     if not groups:
@@ -189,7 +259,8 @@ def sync_jp_ffcr():
                 ai_summary_vi=f"Bang MRL Nhat Ban theo he thong tra cuu FFCR; nhom hang {target}.",
             )
             try:
-                soup = validate_food_group_page(url, target)
+                resolved_url, soup = validate_food_group_page(opener, url, target)
+                url = resolved_url
                 rows = parse_food_group(soup)
             except Exception as exc:
                 print(f"[JP-FFCR] REFUSING TO SYNC {target}: {exc}")
