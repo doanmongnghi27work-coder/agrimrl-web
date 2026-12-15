@@ -85,36 +85,23 @@ def parse_future(raw):
         return val, None
     return val, m.group(1).replace(".", "-").replace("/", "-")
 
-EXPECTED_GROUP_LABELS = {
-    "Mango": ("mango", "マンゴー"),
-}
-
-def discover_food_groups():
-    result = {}
-    configured = {}
-    if JP_FOOD_GROUP_IDS:
-        for item in JP_FOOD_GROUP_IDS.split(","):
-            if ":" in item:
-                target, ident = item.split(":", 1)
-                configured[target.strip()] = ident.strip()
-    configured.update({k: v for k, v in KNOWN_FOOD_GROUP_IDS.items() if k not in configured})
-
-    for target, ident in configured.items():
-        if target not in TARGETS or not ident.isdigit():
-            continue
-        result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}&lng=en"
-    return result
-
 def validate_food_group_page(url, target):
+    if "food_group_detail?id=" not in url:
+        raise ValueError(f"Invalid FFCR food-group URL for {target}: {url}")
     html = fetch(url)
     soup = BeautifulSoup(html, "html.parser")
-    page_text = norm(soup.get_text(" ", strip=True)).casefold()
-    expected = EXPECTED_GROUP_LABELS.get(target)
-    if expected and not any(alias.casefold() in page_text for alias in expected):
+    table = None
+    for candidate in soup.find_all("table"):
+        headers = [norm(x.get_text(" ", strip=True)).lower() for x in candidate.find_all("th")]
+        if headers and "agricultural chemical" in " ".join(headers):
+            table = candidate
+            break
+    if table is None:
         raise ValueError(
-            f"FFCR food-group validation failed for {target}: expected one of {expected}; source={url}"
+            f"FFCR food-group {url} did not expose the Agricultural Chemical MRL table."
         )
     return soup
+
 
 def parse_food_group(soup):
     table = None
