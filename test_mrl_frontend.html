@@ -623,6 +623,7 @@
             </td>
           );
         }
+
         if (!c) {
           return (
             <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-400 italic">
@@ -630,7 +631,12 @@
             </td>
           );
         }
-        const isOutsideDm = c.is_default_mrl || c.current_mrl === null || (c.footnotes && c.footnotes.startsWith("Chưa XĐ"));
+
+        const isOutsideDm =
+          c.is_default_mrl ||
+          c.current_mrl === null ||
+          (c.footnotes && c.footnotes.startsWith("Chưa XĐ"));
+
         if (isOutsideDm) {
           return (
             <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-400 italic">
@@ -638,6 +644,7 @@
             </td>
           );
         }
+
         const hasPrevious = c.previous_mrl !== null && c.previous_mrl !== c.current_mrl;
         const hasUpcoming = c.upcoming_mrl !== null && c.upcoming_mrl !== c.current_mrl;
 
@@ -657,34 +664,27 @@
               className="w-full text-left p-1.5 rounded-lg border border-transparent hover:border-emerald-300 hover:bg-emerald-50/70 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition group"
             >
               <div>
-                  {hasPrevious && (
-                    <div className="text-[10px] text-slate-400 line-through">
-                      Cũ: {`${c.previous_mrl}${c.previous_is_lod ? "*" : ""} ${c.unit}`}
-                    </div>
-                  )}
-                  <div className="flex items-baseline gap-1">
-                    <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">
-                      {`${c.current_mrl}${c.is_lod ? "*" : ""}`}
-                    </span>
-                    <span className="text-[10px] text-slate-500">{c.unit}</span>
+                {hasPrevious && (
+                  <div className="text-[10px] text-slate-400 line-through">
+                    Cũ: {c.previous_mrl}{c.previous_is_lod ? "*" : ""} {c.unit}
                   </div>
-                  {(c.is_default_mrl || c.current_mrl === null || (c.footnotes && c.footnotes.startsWith("Chưa XĐ"))) && (
-                    <span className="inline-block mt-0.5 px-1 bg-slate-100 text-slate-700 rounded text-[9px] font-medium">
-                      Ngoài DM
-                    </span>
-                  )}
-                  {hasUpcoming && (
-                    <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">
-                      Sắp tới: {`${c.upcoming_mrl}${c.upcoming_is_lod ? "*" : ""}`}
-                    </div>
-                  )}
+                )}
+                <div className="flex items-baseline gap-1">
+                  <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">
+                    {c.current_mrl}{c.is_lod ? "*" : ""}
+                  </span>
+                  <span className="text-[10px] text-slate-500">{c.unit}</span>
                 </div>
-              )}
+                {hasUpcoming && (
+                  <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">
+                    Sắp tới: {c.upcoming_mrl}{c.upcoming_is_lod ? "*" : ""}
+                  </div>
+                )}
+              </div>
             </button>
           </td>
         );
       };
-
       const startIndex = pageSize === "all" ? 1 : (currentPage - 1) * pageSize + 1;
       const endIndex = pageSize === "all" ? filteredCommRows.length : Math.min(currentPage * pageSize, filteredCommRows.length);
 
