@@ -59,7 +59,7 @@ TARGETS = {
 
 def fetch(url):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "AgriMRL-JP-Sync/1.0",
+        "User-Agent": "AgriMRL-JP-Sync/1.1",
         "Accept": "text/html,application/xhtml+xml,*/*",
     })
     with urllib.request.urlopen(req, timeout=60) as resp:
