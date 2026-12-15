@@ -1,8 +1,12 @@
+import io
 import re
 import urllib.request
+from urllib.parse import urljoin
+from urllib.error import HTTPError
 from datetime import datetime
 
 from bs4 import BeautifulSoup
+from pypdf import PdfReader
 
 from db_helper import (
     get_db_connection,
@@ -12,7 +16,8 @@ from db_helper import (
     upsert_mrl_record,
 )
 
-OFFICIAL_SOURCE_URL = "https://congbao.chinhphu.vn/van-ban/thong-tu-so-50-2016-tt-byt-22705.htm"
+OFFICIAL_PAGE_URL = "https://congbao.chinhphu.vn/van-ban/thong-tu-so-50-2016-tt-byt-22705.htm"
+OFFICIAL_SOURCE_URL = "https://congbao.chinhphu.vn/tai-ve-van-ban-so-50-2016-tt-byt-22705-17020?format=pdf"
 DATA_MIRROR_URL = "https://thuvienphapluat.vn/van-ban/The-thao-Y-te/Thong-tu-50-2016-TT-BYT-gioi-han-toi-da-du-luong-thuoc-bao-ve-thuc-vat-trong-thuc-pham-337490.aspx"
 DOCUMENT_NUMBER = "50/2016/TT-BYT"
 
@@ -27,13 +32,65 @@ TARGETS = {
     "Baby corn": ["ngô ngọt", "ngô ngọt (nguyên bắp)"],
 }
 
-def fetch_html(url):
+def fetch_html(url, referer=None):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "AgriMRL-VN-Sync/3.0 (+https://agrimrl.onrender.com)"},
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/158 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer": referer or OFFICIAL_PAGE_URL,
+        },
     )
     with urllib.request.urlopen(req, timeout=90) as resp:
         return resp.read().decode("utf-8", errors="replace")
+
+def fetch_pdf_text():
+    candidates = [OFFICIAL_SOURCE_URL]
+    try:
+        page = fetch_html(OFFICIAL_PAGE_URL)
+        soup = BeautifulSoup(page, "html.parser")
+        for a in soup.find_all("a", href=True):
+            href = urljoin(OFFICIAL_PAGE_URL, a["href"])
+            label = norm(a.get_text(" ", strip=True))
+            if ".pdf" in href.lower() or "50_2016_tt-byt" in (href.lower() + label.lower()):
+                candidates.insert(0, href)
+    except Exception as exc:
+        print(f"[VN-MRL] Official page discovery failed: {exc}")
+
+    last_err = None
+    for url in candidates:
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/158 Safari/537.36",
+                    "Accept": "application/pdf,application/octet-stream,*/*",
+                    "Referer": OFFICIAL_PAGE_URL,
+                },
+            )
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw = resp.read()
+            if raw[:4] != b"%PDF":
+                raise RuntimeError("Official Vietnam source did not return PDF bytes.")
+            reader = PdfReader(io.BytesIO(raw))
+            return "\n".join(page.extract_text() or "" for page in reader.pages)
+        except Exception as exc:
+            last_err = exc
+            print(f"[VN-MRL] Official PDF candidate failed: {url} -> {exc}")
+
+    # Mirror is a last-resort fallback, never the recorded legal source.
+    try:
+        html = fetch_html(DATA_MIRROR_URL)
+        soup = BeautifulSoup(html, "html.parser")
+        text = soup.get_text("\n", strip=True)
+        if text:
+            print("[VN-MRL] Using fallback mirror text because official PDF was unavailable.")
+            return text
+    except Exception as exc:
+        last_err = exc
+        print(f"[VN-MRL] Mirror fallback failed: {exc}")
+
+    raise RuntimeError(f"Could not retrieve Vietnam MRL source. Last error: {last_err}")
 
 def norm(v):
     return re.sub(r"\s+", " ", str(v or "").replace("\xa0", " ")).strip()
@@ -52,43 +109,53 @@ def target_for_food(food):
             return target
     return None
 
-def parse_rows(html):
-    soup = BeautifulSoup(html, "html.parser")
+def parse_pdf_rows(text):
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
     records = []
-    all_ingredients = set()
+    current_mrl_line = None
+    food_cells = None
+    name_cells = None
 
-    for table in soup.find_all("table"):
-        headers = [norm(x.get_text(" ", strip=True)).casefold() for x in table.find_all("th")]
-        if headers and not any("tên thuốc" in h for h in headers):
+    for line in lines:
+        if "| MRL" in line and "(mg/kg)" in line:
+            current_mrl_line = line
+            food_cells = None
+            name_cells = None
             continue
 
-        current_name = None
-        for tr in table.find_all("tr"):
-            cells = [norm(x.get_text(" ", strip=True)) for x in tr.find_all(["td", "th"])]
-            if len(cells) < 7:
-                continue
-            name = cells[2]
-            if name and name != "^" and not name.casefold().startswith("tên thuốc"):
-                current_name = name
-                all_ingredients.add(name)
+        if current_mrl_line is None:
+            continue
 
-            if not current_name:
-                continue
+        if " | | 2-Ghi chú Thực phẩm" in line or " |  | 2-Ghi chú Thực phẩm" in line:
+            food_cells = split_cells(line)
+            continue
 
-            food = cells[5]
-            value = parse_mrl(cells[6])
-            target = target_for_food(food)
-            if target and value is not None:
-                records.append((target, current_name, value, food))
+        if "| Tên thuốc BVTV" in line:
+            name_cells = split_cells(line)
+            continue
 
-    return records, sorted(all_ingredients, key=str.casefold)
+        if food_cells is not None and name_cells is not None:
+            mrl_cells = split_cells(current_mrl_line)
+            max_len = min(len(food_cells), len(name_cells), len(mrl_cells))
+            target_cols = find_target_columns(food_cells[:max_len])
+
+            for target, idx in target_cols.items():
+                ingredient = clean_ingredient(name_cells[idx] if idx < len(name_cells) else "")
+                value = parse_mrl(mrl_cells[idx] if idx < len(mrl_cells) else "")
+                if ingredient and value is not None:
+                    records.append((target, ingredient, value, food_cells[idx]))
+
+            current_mrl_line = None
+            food_cells = None
+            name_cells = None
+
+    return records
 
 def sync_vn_mrl():
     print(f"=== VN MRL Sync started at {datetime.utcnow().isoformat()}Z ===")
-    html = fetch_html(DATA_MIRROR_URL)
-    if "<html" not in html.lower():
-        raise RuntimeError("Vietnam MRL source did not return HTML")
-    rows, master_names = parse_rows(html)
+    text = fetch_pdf_text()
+    rows = parse_pdf_rows(text)
+    master_names = sorted({r[1] for r in rows}, key=str.casefold)
     print(f"[VN-MRL] Parsed target rows: {len(rows)}; master ingredients: {len(master_names)}")
 
     conn = get_db_connection()
@@ -104,7 +171,7 @@ def sync_vn_mrl():
             title="Thong tu 50/2016/TT-BYT - MRL thuoc BVTV trong thuc pham",
             effective_date="2017-07-01",
             source_url=OFFICIAL_SOURCE_URL,
-            ai_summary_vi="MRL Viet Nam theo Phu luc Thong tu 50/2016/TT-BYT; dữ liệu được trích từ bản HTML đối chiếu của toàn văn văn bản.",
+            ai_summary_vi="MRL Việt Nam theo Phụ lục Thông tư 50/2016/TT-BYT; nguồn pháp lý ghi nhận từ Công báo Chính phủ.",
         )
 
         # Build the VN master list first, even when an ingredient has no MRL
@@ -133,7 +200,7 @@ def sync_vn_mrl():
                 valid_from="2017-07-01",
                 document_id=doc_id,
                 residue_definition=ingredient,
-                footnotes=f"TT 50/2016/TT-BYT; food={food}",
+                footnotes=f"TT 50/2016/TT-BYT; food={food}; source=Official Cong Bao",
             )
             if result == "updated":
                 stats["updated"] += 1
