@@ -75,7 +75,7 @@ def bulk_ensure_ingredients(conn, standard_names):
         if not slug or slug in seen:
             continue
         seen.add(slug)
-        cleaned.append((slug, name[:100]))
+        cleaned.append((slug, name[:100], False))
     if not cleaned:
         return 0
 
