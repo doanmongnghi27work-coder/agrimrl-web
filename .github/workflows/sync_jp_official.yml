@@ -49,6 +49,8 @@ jobs:
           print("[FFCR-TEXT]", soup.get_text(" ", strip=True)[:1200])
           print("[FFCR-FORMS]", [(f.get("method"), f.get("action"), [(i.get("name"), i.get("value"), i.get("type")) for i in f.find_all("input")[:20]]) for f in soup.find_all("form")])
           print("[FFCR-LINKS]", [(a.get_text(" ", strip=True)[:80], a.get("href")) for a in soup.find_all("a", href=True) if any(k in (a.get_text(" ", strip=True)+a.get("href","")).lower() for k in ["food_group","excel","download","mango"])][:80])
+          print("[FFCR-INLINE-SCRIPTS]", [s.get_text("\n", strip=True)[:6000] for s in soup.find_all("script") if not s.get("src")][:20])
+          print("[FFCR-ATTRS]", [(i.get("name"), i.get("value"), i.get("onclick"), i.get("data-href"), i.get("id"), i.get("class")) for i in soup.find_all(["input","button"]) if i.get("name") in ("group_class","pesticide_class") or "検索" in i.get_text(" ", strip=True)][:100])
           print("[FFCR-SCRIPTS]", [s.get("src") for s in soup.find_all("script") if s.get("src")][:80])
           js_url = "https://db.ffcr.or.jp/js/common.js?1797307234"
           jreq = urllib.request.Request(js_url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/javascript,*/*"})
