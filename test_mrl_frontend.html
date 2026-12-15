@@ -21,10 +21,16 @@
       @page { size: A4 landscape; margin: 10mm; }
       body { background: #fff !important; color: #111827 !important; }
       .no-print { display: none !important; }
+      .print-documents { display: block !important; }
+      .print-documents .overflow-y-auto { max-height: none !important; overflow: visible !important; }
+      .print-documents .divide-y > * { break-inside: avoid; page-break-inside: avoid; }
+      .print-documents a { color: #166534 !important; text-decoration: none !important; }
+      .print-source-url { display: block !important; margin-top: 2px; font-size: 7pt; color: #64748b !important; word-break: break-all; }
       .print-table-wrap { overflow: visible !important; max-height: none !important; }
       .print-table-wrap table { width: 100% !important; font-size: 8pt !important; }
       .print-table-wrap th, .print-table-wrap td { padding: 4px 5px !important; }
       .print-title { display: block !important; }
+      .print-document-heading { display: block !important; margin-top: 10px; margin-bottom: 4px; font-size: 12pt; font-weight: 700; }
     }
     .print-title { display: none; }
   </style>
@@ -1470,7 +1476,7 @@
               </div>
 
               {/* RIGHT COLUMN: REGULATORY DOCUMENTS SCOPED TO SELECTED COMPOUND / COMMODITY */}
-              <aside className="no-print lg:col-span-3 space-y-4">
+              <aside className="print-documents lg:col-span-3 space-y-4">
                 {docsError && (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
                     {docsError}
@@ -1515,15 +1521,18 @@
                             <p className="text-[11px] text-slate-500 italic">{doc.ai_summary_vi}</p>
                           )}
                           {doc.source_url && (
-                            <a
-                              href={doc.source_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline"
-                            >
-                              <span>Xem công báo dự thảo</span>
-                              <IconExternal className="w-3 h-3" />
-                            </a>
+                            <>
+                              <a
+                                href={doc.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline"
+                              >
+                                <span>Xem công báo dự thảo</span>
+                                <IconExternal className="w-3 h-3" />
+                              </a>
+                              <span className="print-source-url">{doc.source_url}</span>
+                            </>
                           )}
                         </div>
                       ))
@@ -1532,6 +1541,7 @@
                 </div>
 
                 {/* Active Related Documents */}
+                <div className="print-document-heading">Văn bản pháp lý &amp; nguồn áp dụng</div>
                 <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
                   <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                     <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-700 truncate">
@@ -1568,15 +1578,18 @@
                             <p className="text-[11px] text-slate-500">{doc.ai_summary_vi}</p>
                           )}
                           {doc.source_url && (
-                            <a
-                              href={doc.source_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
-                            >
-                              <span>Nguồn pháp lý gốc</span>
-                              <IconExternal className="w-3 h-3" />
-                            </a>
+                            <>
+                              <a
+                                href={doc.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                              >
+                                <span>Nguồn pháp lý gốc</span>
+                                <IconExternal className="w-3 h-3" />
+                              </a>
+                              <span className="print-source-url">{doc.source_url}</span>
+                            </>
                           )}
                         </div>
                       ))
