@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe FFCR pesticide detail through pesticide_comp session
+      - name: Probe FFCR pesticide pagination
         run: |
           python - <<'PY'
           import urllib.parse, urllib.request, http.cookiejar
@@ -35,23 +35,11 @@ jobs:
               method="POST",
           )
           with opener.open(req,timeout=60) as resp:
-              comp=resp.read().decode("utf-8",errors="replace")
-              comp_url=resp.geturl()
-
-          soup=BeautifulSoup(comp,"html.parser")
-          link=next(a.get("href") for a in soup.find_all("a",href=True) if a.get_text(" ",strip=True)=="アイオキシニル")
-          print("[PEST-COMP]",comp_url,"link=",link)
-
-          target="https://db.ffcr.or.jp"+link
-          with opener.open(urllib.request.Request(target,headers={**headers,"Referer":comp_url}),timeout=60) as resp2:
-              detail=resp2.read().decode("utf-8",errors="replace")
-              final=resp2.geturl()
-          ds=BeautifulSoup(detail,"html.parser")
-          print("[PEST-DETAIL-FINAL]",final)
-          print("[PEST-DETAIL-TITLE]",ds.title.get_text(" ",strip=True) if ds.title else "")
-          print("[PEST-DETAIL-HEAD]",[x.get_text(" ",strip=True) for x in ds.find_all(["h1","h2","h3"])[:15]])
-          print("[PEST-DETAIL-TEXT]",ds.get_text(" ",strip=True)[:5000])
-          print("[PEST-DETAIL-LINKS]",[(a.get_text(" ",strip=True),a.get("href")) for a in ds.find_all("a",href=True) if "pesticide_detail" in a.get("href","")][:50])
+              html=resp.read().decode("utf-8",errors="replace")
+          soup=BeautifulSoup(html,"html.parser")
+          links=[(a.get_text(" ",strip=True),a.get("href")) for a in soup.find_all("a",href=True)]
+          print("[PAGINATION]", [x for x in links if any(k in (x[0]+str(x[1])).lower() for k in ["次","next","page","&p=","page="])][:100])
+          print("[ALL-HREFS]", links[-120:])
           PY
 
       # Collector intentionally disabled in this probe; this workflow inspects source behavior only.
