@@ -677,7 +677,7 @@ async def get_commodity_matrix(
                     rd.ai_summary_vi
                 FROM market_ingredient_status mis
                 LEFT JOIN regulatory_documents rd
-                    ON mis.source_document_id = rd.document_id
+                    ON mis.source_document_id = rd.document_id::text
                 WHERE mis.market_code = ANY(%s)
                   AND mis.regulation_status IN ('allowed', 'banned');
             """, (market_list,))
