@@ -24,7 +24,7 @@ US_COMMODITY_RULES = [
     ("Pineapple", [r"\bpineapple\b"]),
     ("Lime", [r"\blime\b", r"\bfruit,\s*citrus,\s*group\s*10"]),
     ("Banana", [r"\bbanana\b"]),
-    ("Edamame", [r"\bsoybean,\s*seed\b", r"\bsoybean,\s*vegetable\b", r"\bedamame\b", r"\bsoybean\b"]),
+    ("Edamame", [r"\bsoybean,\s*vegetable\b", r"\bedamame\b"]),
     ("Baby corn", [r"\bcorn,\s*sweet,\s*kernel\s*plus\s*cob\b", r"\bsweet\s*corn\b"]),
 ]
 
