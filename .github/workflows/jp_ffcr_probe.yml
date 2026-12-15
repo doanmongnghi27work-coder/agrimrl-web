@@ -15,53 +15,28 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Probe FFCR pesticide search form
+      - name: Probe FFCR pesticide detail language
         run: |
           python - <<'PY'
-          import urllib.parse, urllib.request, http.cookiejar
+          import urllib.request, http.cookiejar, urllib.parse
           from bs4 import BeautifulSoup
 
-          headers = {
-              "User-Agent":"Mozilla/5.0",
-              "Accept":"text/html,application/xhtml+xml,*/*",
-              "Accept-Language":"ja,en-US;q=0.9,en;q=0.8",
-          }
+          headers={"User-Agent":"Mozilla/5.0","Accept":"text/html,application/xhtml+xml,*/*","Accept-Language":"ja,en-US;q=0.9,en;q=0.8"}
           jar=http.cookiejar.CookieJar()
           opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
           root="https://db.ffcr.or.jp/front/"
-          with opener.open(urllib.request.Request(root,headers=headers),timeout=60) as resp:
-              html=resp.read().decode("utf-8",errors="replace")
-          soup=BeautifulSoup(html,"html.parser")
-          for i,form in enumerate(soup.find_all("form"),1):
-              text=form.get_text(" ",strip=True)
-              if "農薬等から探す" in text or "英語" in text or "あ行" in text:
-                  print("[PEST-FORM]",i,"method=",form.get("method"),"action=",form.get("action"))
-                  for n in form.find_all(["input","button","select","option"]):
-                      print("[PEST-NODE]",n.name,{"name":n.get("name"),"value":n.get("value"),"type":n.get("type"),"onclick":n.get("onclick"),"id":n.get("id")},"text=",n.get_text(" ",strip=True)[:100])
+          opener.open(urllib.request.Request(root,headers=headers),timeout=60).read()
 
-          variants=[
-              ("pesticide_class","あ"),
-              ("pesticide_class","1"),
-              ("group_class","あ"),
-              ("group_class","1"),
-              ("pesticide_class","英語"),
-          ]
-          for name,val in variants:
-              body=urllib.parse.urlencode({name:val}).encode()
-              req=urllib.request.Request(
-                  "https://db.ffcr.or.jp/index.php/../front/?m=p",
-                  data=body,
-                  headers={**headers,"Content-Type":"application/x-www-form-urlencoded","Referer":root},
-                  method="POST",
-              )
-              try:
-                  with opener.open(req,timeout=60) as resp:
-                      txt=resp.read().decode("utf-8",errors="replace")
-                      final=resp.geturl()
-                  ss=BeautifulSoup(txt,"html.parser")
-                  print("[PEST-POST]",name,val,"=>",final,"title=",ss.title.get_text(" ",strip=True) if ss.title else "","detail_links=",[(a.get_text(" ",strip=True),a.get("href")) for a in ss.find_all("a",href=True) if "pesticide_detail" in a.get("href","")][:20])
-              except Exception as exc:
-                  print("[PEST-POST-ERR]",name,val,repr(exc))
+          for suffix in ["", "&lng=en", "?lng=en"]:
+              url="https://db.ffcr.or.jp/front/pesticide_detail?id=1600"+suffix
+              req=urllib.request.Request(url,headers={**headers,"Referer":"https://db.ffcr.or.jp/front/pesticide_comp"})
+              with opener.open(req,timeout=60) as resp:
+                  html=resp.read().decode("utf-8",errors="replace")
+                  final=resp.geturl()
+              soup=BeautifulSoup(html,"html.parser")
+              print("[PEST-DETAIL]",suffix,"=>",final,"title=",soup.title.get_text(" ",strip=True) if soup.title else "")
+              print("[PEST-H]",[x.get_text(" ",strip=True) for x in soup.find_all(["h1","h2","h3"])[:10]])
+              print("[PEST-TEXT]",soup.get_text(" ",strip=True)[:3000])
           PY
 
       - name: Run Japan collector
