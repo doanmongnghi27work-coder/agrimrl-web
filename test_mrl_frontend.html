@@ -693,6 +693,9 @@
         }
 
         if (c.is_default_mrl && c.current_mrl !== null) {
+          if (viewMode === "commodity") {
+            return <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-300"> </td>;
+          }
           return (
             <td key={colLabel} className="py-2 px-2.5 align-top">
               <button type="button" onClick={() => setActiveCell({ commodity: rowLabel, market: colLabel, ingredient: ingredientName, ingredientSlug, ...(c || {}) })}
