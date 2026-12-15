@@ -620,6 +620,7 @@ async def get_commodity_matrix(
                     FROM mrl_records mr
                     WHERE mr.commodity_id::text = %s
                       AND mr.market_code = ANY(%s)
+                      AND COALESCE(mr.is_default_mrl, FALSE) = FALSE
                     UNION
                     SELECT DISTINCT mis.ingredient_id
                     FROM market_ingredient_status mis
