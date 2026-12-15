@@ -35,6 +35,12 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: timeout 60 python sync_market_masters.py || true
 
+      - name: Sync Vietnam regulatory allowed/banned status
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python sync_vn_status.py
+
       - name: Sync Vietnam MRL
         continue-on-error: true
         env:
