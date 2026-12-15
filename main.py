@@ -407,7 +407,7 @@ async def search_ingredients(
             return {"total": len(rows), "items": rows}
 
 
-def build_cell_payload(records_for_cell, row_key, m_code):
+def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
     active_rec = None
     previous_rec = None
     upcoming_rec = None
@@ -422,6 +422,44 @@ def build_cell_payload(records_for_cell, row_key, m_code):
             previous_rec = r
 
     base = active_rec or upcoming_rec or previous_rec
+
+    if not base and market_status:
+        status = market_status.get("regulation_status")
+        if status in ("allowed", "banned"):
+            return {
+                "record_id": f"{row_key}_{m_code}",
+                "current_mrl": None,
+                "previous_mrl": None,
+                "previous_is_lod": False,
+                "previous_doc_number": None,
+                "upcoming_mrl": None,
+                "upcoming_is_lod": False,
+                "upcoming_effective_date": None,
+                "upcoming_doc_number": None,
+                "upcoming_doc_title": None,
+                "upcoming_doc_url": None,
+                "upcoming_summary_vi": None,
+                "unit": "mg/kg",
+                "is_lod": False,
+                "is_default_mrl": False,
+                "market_status": status,
+                "residue_definition": None,
+                "footnotes": (
+                    "Vietnam allowed list but no substance-specific MRL for this commodity."
+                    if status == "allowed"
+                    else "Vietnam banned list."
+                ),
+                "valid_from": None,
+                "document": {
+                    "number": market_status.get("document_number"),
+                    "title": market_status.get("document_title"),
+                    "effective_date": market_status.get("effective_date"),
+                    "source_url": market_status.get("source_url"),
+                    "summary_vi": market_status.get("ai_summary_vi"),
+                },
+            }
+        return None
+
     if not base:
         return None
 
@@ -441,6 +479,7 @@ def build_cell_payload(records_for_cell, row_key, m_code):
         "unit": "mg/kg",
         "is_lod": bool(base["is_lod"]),
         "is_default_mrl": bool(base["is_default_mrl"]),
+        "market_status": (market_status or {}).get("regulation_status"),
         "residue_definition": base["market_residue_definition"],
         "footnotes": base["footnotes"],
         "valid_from": str(base["valid_from"]) if base["valid_from"] else None,
@@ -538,6 +577,7 @@ async def get_commodity_matrix(
     markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
     q: Optional[str] = Query(default="", description="Loc nhanh ten hoat chat"),
     only_banned_vn: bool = Query(default=False, description="Chi hien hoat chat cam tai VN"),
+    only_regulated: bool = Query(default=True, description="Chi hien hoat chat co quy dinh tai thi truong dang chon"),
 ):
     market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
     if not market_list:
@@ -555,13 +595,36 @@ async def get_commodity_matrix(
                 raise HTTPException(status_code=404, detail="Khong tim thay nong san")
 
             keyword = f"%{(q or '').strip()}%"
+
             cur.execute("""
+                WITH ids AS (
+                    SELECT DISTINCT mr.ingredient_id::text AS ingredient_id
+                    FROM mrl_records mr
+                    WHERE mr.commodity_id::text = %s
+                      AND mr.market_code = ANY(%s)
+                    UNION
+                    SELECT DISTINCT mis.ingredient_id
+                    FROM market_ingredient_status mis
+                    WHERE mis.market_code = ANY(%s)
+                      AND mis.regulation_status IN ('allowed', 'banned')
+                )
                 SELECT
                     ai.ingredient_id::text AS ingredient_id,
                     ai.slug,
                     ai.cas_number,
                     ai.standard_name_en,
-                    ai.is_banned_in_vn,
+                    ai.is_banned_in_vn
+                FROM active_ingredients ai
+                WHERE ai.ingredient_id::text IN (SELECT ingredient_id FROM ids)
+                  AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
+                  AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
+                ORDER BY ai.standard_name_en ASC;
+            """, (commodity_id, market_list, market_list, keyword, keyword, keyword, only_banned_vn))
+            ingredient_rows = cur.fetchall()
+
+            cur.execute("""
+                SELECT
+                    mr.ingredient_id::text AS ingredient_id,
                     mr.market_code,
                     mr.status,
                     mr.mrl_value,
@@ -576,39 +639,62 @@ async def get_commodity_matrix(
                     rd.source_url,
                     rd.ai_summary_vi
                 FROM mrl_records mr
-                JOIN active_ingredients ai
-                    ON mr.ingredient_id = ai.ingredient_id
                 LEFT JOIN regulatory_documents rd
                     ON mr.established_by_doc_id = rd.document_id
                 WHERE mr.commodity_id::text = %s
                   AND mr.market_code = ANY(%s)
-                  AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
-                  AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
-                ORDER BY ai.standard_name_en ASC, mr.valid_from DESC NULLS LAST;
-            """, (commodity_id, market_list, keyword, keyword, keyword, only_banned_vn))
+                ORDER BY mr.valid_from DESC NULLS LAST, rd.effective_date DESC NULLS LAST;
+            """, (commodity_id, market_list))
             records = cur.fetchall()
 
-            ing_meta = {}
+            cur.execute("""
+                SELECT
+                    mis.ingredient_id,
+                    mis.market_code,
+                    mis.regulation_status,
+                    rd.document_number,
+                    rd.title AS document_title,
+                    rd.effective_date,
+                    rd.source_url,
+                    rd.ai_summary_vi
+                FROM market_ingredient_status mis
+                LEFT JOIN regulatory_documents rd
+                    ON mis.source_document_id = rd.document_id
+                WHERE mis.market_code = ANY(%s)
+                  AND mis.regulation_status IN ('allowed', 'banned');
+            """, (market_list,))
+            statuses = cur.fetchall()
+
             grouped = {}
             for r in records:
-                ing_id = r["ingredient_id"]
-                if ing_id not in ing_meta:
-                    ing_meta[ing_id] = {
-                        "ingredient_id": ing_id,
-                        "slug": r["slug"],
-                        "cas_number": r["cas_number"],
-                        "standard_name_en": r["standard_name_en"],
-                        "is_banned_in_vn": bool(r["is_banned_in_vn"]),
-                    }
-                grouped.setdefault((ing_id, r["market_code"]), []).append(r)
+                grouped.setdefault((r["ingredient_id"], r["market_code"]), []).append(r)
+
+            status_map = {(r["ingredient_id"], r["market_code"]): r for r in statuses}
 
             rows = []
-            for ing_id, meta in ing_meta.items():
+            for ing in ingredient_rows:
+                ing_id = ing["ingredient_id"]
                 markets_obj = {}
+                has_regulation = False
                 for m_code in market_list:
-                    cell_recs = grouped.get((ing_id, m_code), [])
-                    markets_obj[m_code] = build_cell_payload(cell_recs, ing_id, m_code)
-                rows.append({**meta, "markets": markets_obj})
+                    cell = build_cell_payload(
+                        grouped.get((ing_id, m_code), []),
+                        ing_id,
+                        m_code,
+                        status_map.get((ing_id, m_code)),
+                    )
+                    markets_obj[m_code] = cell
+                    if cell is not None:
+                        has_regulation = True
+
+                if only_regulated and not has_regulation:
+                    continue
+
+                rows.append({
+                    **ing,
+                    "markets": markets_obj,
+                    "regulated_in_selected_markets": has_regulation,
+                })
 
             return {
                 "commodity": comm,
@@ -616,3 +702,4 @@ async def get_commodity_matrix(
                 "total_ingredients": len(rows),
                 "rows": rows,
             }
+
