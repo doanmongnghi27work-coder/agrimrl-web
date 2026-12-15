@@ -11,7 +11,10 @@ from db_helper import get_db_connection, get_commodity_map, get_or_create_docume
 FFCR_ROOT = "https://db.ffcr.or.jp/front/?lng=en"
 # Known FFCR food-group page from the Foundation's published search-system documentation.
 # Additional IDs can be supplied as JP_FOOD_GROUP_IDS=Target:Id,Target:Id.
-KNOWN_FOOD_GROUP_IDS = {"Mango": "11600"}
+# Verified official FFCR food-group IDs. Do not substitute a fuzzy-matched group.
+KNOWN_FOOD_GROUP_IDS = {
+    "Mango": "7600",
+}
 JP_FOOD_GROUP_IDS = os.environ.get("JP_FOOD_GROUP_IDS", "").strip()
 
 # Japan food classification used by the official FFCR Positive List.
@@ -19,8 +22,8 @@ JP_FOOD_GROUP_IDS = os.environ.get("JP_FOOD_GROUP_IDS", "").strip()
 # food-group labels, not translated 1:1 from Vietnamese/English.
 TARGETS = {
     "Mango": [
-        "Avocado and mango",
         "Mango",
+        "マンゴー",
     ],
     "Dragon fruit": [
         "Other fruits",
@@ -82,9 +85,12 @@ def parse_future(raw):
         return val, None
     return val, m.group(1).replace(".", "-").replace("/", "-")
 
+EXPECTED_GROUP_LABELS = {
+    "Mango": ("mango", "マンゴー"),
+}
+
 def discover_food_groups():
     result = {}
-    # 1) Explicit IDs configured for the deployment.
     configured = {}
     if JP_FOOD_GROUP_IDS:
         for item in JP_FOOD_GROUP_IDS.split(","):
@@ -94,29 +100,23 @@ def discover_food_groups():
     configured.update({k: v for k, v in KNOWN_FOOD_GROUP_IDS.items() if k not in configured})
 
     for target, ident in configured.items():
-        if target in TARGETS and ident.isdigit():
-            result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}&lng=en"
-
-    # 2) Try live discovery as a fallback.
-    try:
-        soup = BeautifulSoup(fetch(FFCR_ROOT), "html.parser")
-        for a in soup.find_all("a", href=True):
-            label = norm(a.get_text(" ", strip=True))
-            href = a["href"]
-            if "food_group_detail" not in href:
-                continue
-            for target, aliases in TARGETS.items():
-                if any(alias.lower() in label.lower() for alias in aliases):
-                    if href.startswith("/"):
-                        href = "https://db.ffcr.or.jp" + href
-                    result[target] = href
-    except Exception as exc:
-        print(f"[JP-FFCR] Live food-group discovery unavailable: {exc}")
-
+        if target not in TARGETS or not ident.isdigit():
+            continue
+        result[target] = f"https://db.ffcr.or.jp/front/food_group_detail?id={ident}&lng=en"
     return result
 
-def parse_food_group(url):
-    soup = BeautifulSoup(fetch(url), "html.parser")
+def validate_food_group_page(url, target):
+    html = fetch(url)
+    soup = BeautifulSoup(html, "html.parser")
+    page_text = norm(soup.get_text(" ", strip=True)).casefold()
+    expected = EXPECTED_GROUP_LABELS.get(target)
+    if expected and not any(alias.casefold() in page_text for alias in expected):
+        raise ValueError(
+            f"FFCR food-group validation failed for {target}: expected one of {expected}; source={url}"
+        )
+    return soup
+
+def parse_food_group(soup):
     table = None
     for candidate in soup.find_all("table"):
         headers = [norm(x.get_text(" ", strip=True)).lower() for x in candidate.find_all("th")]
@@ -166,11 +166,31 @@ def sync_jp_ffcr():
                 source_url=url,
                 ai_summary_vi=f"Bang MRL Nhat Ban theo he thong tra cuu FFCR; nhom hang {target}.",
             )
-            rows = parse_food_group(url)
+            try:
+                soup = validate_food_group_page(url, target)
+                rows = parse_food_group(soup)
+            except Exception as exc:
+                print(f"[JP-FFCR] REFUSING TO SYNC {target}: {exc}")
+                continue
+
+            if not rows:
+                print(f"[JP-FFCR] REFUSING TO SYNC {target}: official food-group page has no MRL rows.")
+                continue
+
             stats["rows"] += len(rows)
             comm_obj = comm_map.get(target.lower())
             if not comm_obj:
+                print(f"[JP-FFCR] Commodity not found in AgriMRL mapping: {target}")
                 continue
+
+            with conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE mrl_records
+                    SET status = 'superseded'
+                    WHERE market_code = 'JP'
+                      AND commodity_id::text = %s
+                      AND status IN ('active', 'upcoming');
+                """, (comm_obj["commodity_id"],))
 
             for row in rows:
                 chemical = norm(row["chemical"])
@@ -189,7 +209,7 @@ def sync_jp_ffcr():
                         is_lod="*" in row["mrl"], is_default_mrl=False, status="active",
                         valid_from=snapshot, document_id=doc_cache[target],
                         residue_definition=chemical,
-                        footnotes=f"FFCR food group={target}; basis={row['basis']}; note={row['note']}",
+                        footnotes=f"FFCR food_group_id={url.split('id=')[1].split('&')[0]}; food group={target}; basis={row['basis']}; note={row['note']}",
                     )
                     if res == "updated": stats["updated"] += 1
                     elif res == "unchanged": stats["unchanged"] += 1
@@ -200,7 +220,7 @@ def sync_jp_ffcr():
                         is_lod="*" in row["future"], is_default_mrl=False, status="upcoming",
                         valid_from=future_date, document_id=doc_cache[target],
                         residue_definition=chemical,
-                        footnotes=f"FFCR future MRL; food group={target}; basis={row['basis']}; note={row['note']}",
+                        footnotes=f"FFCR future MRL; food_group_id={url.split('id=')[1].split('&')[0]}; food group={target}; basis={row['basis']}; note={row['note']}",
                     )
                     if res == "upcoming_saved": stats["upcoming"] += 1
                 else:
