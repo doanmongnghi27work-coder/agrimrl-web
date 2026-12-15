@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from db_helper import get_db_connection, get_commodity_map, get_or_create_document, get_or_create_ingredient, upsert_mrl_record
 
 FFCR_ROOT = "https://db.ffcr.or.jp/front/"
-FFCR_HOME = "https://db.ffcr.or.jp/front/?m=f"
+FFCR_HOME = "https://db.ffcr.or.jp/front/?m=g"
 # Known FFCR food-group page from the Foundation's published search-system documentation.
 # Additional IDs can be supplied as JP_FOOD_GROUP_IDS=Target:Id,Target:Id.
 # Verified official FFCR food-group IDs. Do not substitute a fuzzy-matched group.
