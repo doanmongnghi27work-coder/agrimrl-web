@@ -1,5 +1,7 @@
 import datetime as dt
 import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 import xml.etree.ElementTree as ET
 
 from eu_required_columns import RequiredDefaults
@@ -12,7 +14,12 @@ def spec(data_type="date", udt_name="date", default=None):
 
 class RequiredDateTests(unittest.TestCase):
     def make_defaults(self, **columns):
-        return RequiredDefaults({"regulatory_documents": columns}, dt.date(2026, 12, 25))
+        for c in columns.values():
+            c.update(is_nullable="NO", is_identity="NO", is_generated="NEVER")
+        schema = SimpleNamespace(
+            columns={"regulatory_documents": columns, "active_ingredients": {}, "mrl_records": {}},
+            primary_key=("mrl_id",), enum_value=lambda table, column, value: value)
+        return RequiredDefaults(schema, MagicMock(), dt.date(2026, 12, 25))
 
     def test_missing_publication_uses_effective_date(self):
         defaults = self.make_defaults(published_date=spec())

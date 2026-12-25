@@ -1,53 +1,81 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from eu_import_schema import (
-    REQUIRED_COLUMNS, load_import_schema, reconciliation_queries, validate_columns,
-)
+from eu_import_schema import REQUIRED_COLUMNS, Schema, status_policy
+from eu_import_plan import ImportPlan
 from eu_required_columns import RequiredDefaults
 
 
-def schema_rows(primary_key):
-    return [
-        {"table_schema": "public", "table_name": table, "column_name": column}
-        for table, columns in REQUIRED_COLUMNS.items()
-        for column in sorted(columns | (set(primary_key) if table == "mrl_records" else set()))
-    ]
+def strict_schema(key="mrl_id"):
+    columns = {}
+    for table, names in REQUIRED_COLUMNS.items():
+        columns[table] = {name: {"data_type": "text", "udt_name": "text",
+            "is_nullable": "YES", "is_identity": "NO", "is_generated": "NEVER",
+            "column_default": None, "type_sql": "text"} for name in names}
+    columns["mrl_records"][key] = {"data_type": "bigint", "udt_name": "int8",
+        "is_nullable": "NO", "is_identity": "YES", "is_generated": "NEVER",
+        "column_default": None, "type_sql": "bigint"}
+    constraints = {t: [] for t in columns}
+    constraints["mrl_records"].append({"name": "mrl_pk", "kind": "p", "columns": [key],
+                                      "definition": "PRIMARY KEY", "expression": None})
+    enums = {t: {} for t in columns}
+    enums["mrl_records"]["status"] = ("active", "upcoming", "superseded")
+    indexes = {t: [] for t in columns}
+    return Schema(columns, constraints, enums, indexes)
 
 
 class ImportSchemaTests(unittest.TestCase):
-    def test_alternate_primary_keys(self):
+    def test_strict_status_and_keys(self):
         for key in ("mrl_id", "id"):
             with self.subTest(key=key):
-                cur = MagicMock()
-                cur.fetchall.side_effect = [schema_rows((key,)), [{"column_name": key}]]
-                self.assertEqual(load_import_schema(cur), (key,))
-                queries = repr(reconciliation_queries((key,)))
+                schema = strict_schema(key)
+                self.assertEqual(schema.errors, [])
+                policy = status_policy(MagicMock(), schema)
+                self.assertEqual(policy["past"], "superseded")
+                defaults = RequiredDefaults(schema, MagicMock())
+                plan = ImportPlan(schema, defaults, policy)
+                queries = repr(plan.queries)
                 self.assertIn("Identifier('" + key + "')", queries)
                 self.assertNotIn("Identifier('record_id')", queries)
+                self.assertNotIn("'historical'", queries)
 
-    def test_composite_key(self):
-        queries = repr(reconciliation_queries(("id", "partition_key")))
-        self.assertIn("Identifier('id')", queries)
-        self.assertIn("Identifier('partition_key')", queries)
+    def test_invalid_enum_is_rejected(self):
+        schema = strict_schema()
+        with self.assertRaisesRegex(ValueError, "Invalid enum"):
+            schema.enum_value("mrl_records", "status", "historical")
 
-    def test_missing_column_fails_preflight(self):
-        rows = [r for r in schema_rows(("id",))
-                if not (r["table_name"] == "mrl_records" and r["column_name"] == "valid_from")]
-        with self.assertRaisesRegex(ValueError, "mrl_records: valid_from"):
-            validate_columns(rows)
+    def test_missing_column_and_key_reported(self):
+        schema = strict_schema()
+        del schema.columns["mrl_records"]["valid_from"]
+        from eu_import_schema import Schema
+        broken = Schema(schema.columns, {t: [] for t in schema.columns}, schema.enums,
+                        schema.unique_indexes)
+        self.assertTrue(any("valid_from" in e for e in broken.errors))
+        self.assertTrue(any("primary key" in e for e in broken.errors))
 
-    def test_missing_primary_key_fails_preflight(self):
+    def test_probe_collects_errors_and_rolls_back(self):
+        schema = strict_schema()
         cur = MagicMock()
-        cur.fetchall.side_effect = [schema_rows(()), []]
-        with self.assertRaisesRegex(ValueError, "no primary key"):
-            load_import_schema(cur)
+        policy = status_policy(cur, schema)
+        defaults = RequiredDefaults(schema, cur)
+        plan = ImportPlan(schema, defaults, policy)
+        def execute(statement, params=()):
+            text = repr(statement)
+            if "EXPLAIN " in text and "UPDATE regulatory_documents" in text:
+                raise RuntimeError("synthetic error")
+        cur.execute.side_effect = execute
+        with self.assertRaisesRegex(ValueError, "preflight failed"):
+            plan.probe(cur)
+        calls = repr(cur.execute.call_args_list)
+        self.assertIn("ROLLBACK TO SAVEPOINT eu_preflight", calls)
+        self.assertIn("RELEASE SAVEPOINT eu_preflight", calls)
 
-    def test_uuid_fallback_uses_discovered_key(self):
-        defaults = RequiredDefaults({"mrl_records": {
-            "mrl_id": {"udt_name": "uuid", "data_type": "uuid", "column_default": None}
-        }}, primary_key=("mrl_id",))
-        self.assertTrue(defaults.fill("mrl_records", {})["mrl_id"])
+    def test_unique_slug_detection(self):
+        schema = strict_schema()
+        self.assertFalse(schema.is_unique("active_ingredients", ("slug",)))
+        schema.unique_indexes["active_ingredients"].append(("slug",))
+        self.assertTrue(schema.is_unique("active_ingredients", ("slug",)))
 
 
 if __name__ == "__main__":

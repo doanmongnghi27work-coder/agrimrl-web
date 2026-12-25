@@ -46,7 +46,12 @@ class CommodityMatchingTests(unittest.TestCase):
     def test_no_matches_reports_diagnostics(self):
         matcher = CommodityMatcher(["commodity_id", "name_en"], [])
         sources = [("sample.xml", iter([{"code": "0163030", "product_name": "Mangoes"}]))]
-        with (patch.object(eu, "load_import_schema", return_value=("id",)),
+        schema = MagicMock()
+        schema.errors = []
+        with (patch.object(eu, "introspect_schema", return_value=schema),
+              patch.object(eu, "status_policy", return_value={"active": "active", "upcoming": "upcoming", "past": "superseded"}),
+              patch.object(eu, "RequiredDefaults"),
+              patch.object(eu, "ImportPlan"),
               patch.object(eu, "load_commodity_matcher", return_value=(matcher, [])),
               patch.object(eu, "iter_sources", return_value=sources)):
             with self.assertRaises(ValueError) as error:
