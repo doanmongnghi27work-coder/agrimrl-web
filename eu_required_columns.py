@@ -33,11 +33,19 @@ def load_required_columns(cur):
 
 
 class RequiredDefaults:
-    def __init__(self, required, today=None):
+    def __init__(self, required, today=None, primary_key=()):
         self.required = required
         self.today = today or dt.date.today()
+        self.mrl_primary_key = tuple(primary_key)
         self.counts = Counter()
         self.publication_fallbacks = 0
+
+    def validate_insert_columns(self, provided):
+        # Check unknown mandatory columns before reading the XML files.
+        for table, columns in self.required.items():
+            for column, spec in columns.items():
+                if column not in provided[table] and spec["column_default"] is None:
+                    self.fallback(table, column, spec, {})
 
     def fill(self, table, values):
         values = dict(values)
@@ -62,9 +70,10 @@ class RequiredDefaults:
             return (effective, "effective_date") if effective else (self.today, "today")
         if column in ("created_at", "updated_at") and "timestamp" in spec["data_type"]:
             return dt.datetime.now(dt.timezone.utc), "current timestamp"
-        primary_ids = {"regulatory_documents": "document_id", "active_ingredients": "ingredient_id",
-                       "mrl_records": "record_id"}
-        if column == primary_ids[table] and spec["udt_name"] == "uuid":
+        primary_ids = {"regulatory_documents": ("document_id",),
+                       "active_ingredients": ("ingredient_id",),
+                       "mrl_records": self.mrl_primary_key}
+        if primary_ids[table] == (column,) and spec["udt_name"] == "uuid":
             return str(uuid.uuid4()), "new UUID"
         if column == "document_type":
             return "regulation", "EU regulation"
