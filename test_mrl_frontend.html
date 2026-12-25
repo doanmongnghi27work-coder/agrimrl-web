@@ -439,50 +439,50 @@
         };
       }, []);
 
-      const scopedActiveDocs = useMemo(() => {
-        const docMap = new Map();
-        const todayIso = new Date().toISOString().slice(0, 10);
-        const upcomingKeys = new Set(
-          (apiDocs.upcoming || []).map((d) => `${d.market_code}__${d.document_number}`)
-        );
-
-        (apiDocs.active || []).forEach((d) => {
-          const key = `${d.market_code}__${d.document_number}`;
-          if (!docMap.has(key)) {
-            docMap.set(key, d);
+      const scopedDocuments = useMemo(() => {
+        const active = new Map();
+        const upcoming = new Map();
+        const today = new Date().toISOString().slice(0, 10);
+        const add = (doc, isUpcoming = false) => {
+          if (!doc?.document_number) return;
+          const key = doc.market_code + "__" + doc.document_number;
+          const future = isUpcoming || (doc.effective_date && doc.effective_date > today);
+          const target = future ? upcoming : active;
+          target.set(key, { ...doc, ...target.get(key) });
+        };
+        (apiDocs.active || []).forEach(d => add(d));
+        (apiDocs.upcoming || []).forEach(d => add(d, true));
+        const rows = viewMode === "ingredient" ? (matrixData?.matrix || []) : (commMatrixData?.rows || []);
+        rows.forEach(row => selectedMarkets.forEach(market => {
+          const cell = row.markets?.[market];
+          if (cell?.document?.number && (cell.current_mrl !== null || cell.document.effective_date > today)) {
+            add({
+              document_number: cell.document.number,
+              market_code: market,
+              title: cell.document.title,
+              effective_date: cell.document.effective_date,
+              source_url: cell.document.source_url,
+              ai_summary_vi: cell.document.summary_vi
+            });
           }
-        });
+          if (cell?.upcoming_doc_number) {
+            add({
+              document_number: cell.upcoming_doc_number,
+              market_code: market,
+              title: cell.upcoming_doc_title,
+              effective_date: cell.upcoming_effective_date,
+              source_url: cell.upcoming_doc_url,
+              ai_summary_vi: cell.upcoming_summary_vi
+            }, true);
+          }
+        }));
+        for (const key of upcoming.keys()) active.delete(key);
+        const byMarket = (a, b) => MARKET_ORDER.indexOf(a.market_code) - MARKET_ORDER.indexOf(b.market_code);
+        return { active: [...active.values()].sort(byMarket), upcoming: [...upcoming.values()].sort(byMarket) };
+      }, [apiDocs, matrixData, commMatrixData, viewMode, selectedMarkets]);
+      const scopedActiveDocs = scopedDocuments.active;
+      const scopedUpcomingDocs = scopedDocuments.upcoming;
 
-        // Chi bo sung van ban hien hanh (effective_date <= today) tu ma tran dang xem
-        const sourceRows = viewMode === "ingredient" ? (matrixData?.matrix || []) : (commMatrixData?.rows || []);
-        sourceRows.forEach((row) => {
-          selectedMarkets.forEach((mCode) => {
-            const cell = row.markets?.[mCode];
-            if (cell?.document?.number && cell.current_mrl !== null) {
-              const key = `${mCode}__${cell.document.number}`;
-              const eff = cell.document.effective_date;
-              const isFuture = eff && eff > todayIso;
-              if (!upcomingKeys.has(key) && !isFuture && !docMap.has(key)) {
-                docMap.set(key, {
-                  document_id: key,
-                  market_code: mCode,
-                  document_number: cell.document.number,
-                  title: cell.document.title || "",
-                  effective_date: eff || null,
-                  source_url: cell.document.source_url || null,
-                  ai_summary_vi: cell.document.summary_vi || null,
-                });
-              }
-            }
-          });
-        });
-
-        return Array.from(docMap.values()).sort(
-          (a, b) => MARKET_ORDER.indexOf(a.market_code) - MARKET_ORDER.indexOf(b.market_code)
-        );
-      }, [apiDocs.active, apiDocs.upcoming, matrixData, commMatrixData, viewMode, selectedMarkets]);
-
-      // Preserve canonical market column order when toggling pills
       const toggleMarket = useCallback((code) => {
         setSelectedMarkets((prev) => {
           const next = prev.includes(code)
@@ -1497,7 +1497,7 @@
                 )}
 
                 {/* Upcoming Documents */}
-                <div className={`bg-white rounded-xl shadow-sm border overflow-hidden ${apiDocs.upcoming.length > 0 ? "border-amber-300 ring-1 ring-amber-200" : "border-amber-200"}`}>
+                <div className={`bg-white rounded-xl shadow-sm border overflow-hidden ${scopedUpcomingDocs.length > 0 ? "border-amber-300 ring-1 ring-amber-200" : "border-amber-200"}`}>
                   <div className="px-3.5 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
@@ -1506,19 +1506,19 @@
                       </h3>
                     </div>
                     <span className="px-2 py-0.5 bg-amber-200/80 text-amber-950 rounded-full text-[11px] font-bold shrink-0">
-                      {apiDocs.upcoming.length}
+                      {scopedUpcomingDocs.length}
                     </span>
                   </div>
 
                   <div className="p-3.5 space-y-3 max-h-[260px] overflow-y-auto divide-y divide-slate-100">
                     {loadingDocs ? (
                       <p className="text-xs text-slate-400 text-center py-2">Đang kiểm tra lộ trình...</p>
-                    ) : apiDocs.upcoming.length === 0 ? (
+                    ) : scopedUpcomingDocs.length === 0 ? (
                       <p className="text-xs text-slate-500 leading-relaxed">
                         Không có văn bản sửa đổi sắp có hiệu lực cho <span className="font-semibold text-slate-700">{currentSubjectName}</span>.
                       </p>
                     ) : (
-                      apiDocs.upcoming.map((doc) => (
+                      scopedUpcomingDocs.map((doc) => (
                         <div key={doc.document_id} className="pt-2.5 first:pt-0 space-y-1">
                           <div className="flex items-center justify-between gap-1">
                             <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 font-bold text-[10px] rounded">
@@ -1686,10 +1686,10 @@
             </table>
 
             <div className="pdf-section-title">Văn bản sắp công bố</div>
-            {(apiDocs.upcoming || []).length === 0 ? (
+            {(scopedUpcomingDocs || []).length === 0 ? (
               <div className="pdf-doc">Không có văn bản sắp công bố liên quan đến nội dung đang tra cứu.</div>
             ) : (
-              apiDocs.upcoming.map((doc) => (
+              scopedUpcomingDocs.map((doc) => (
                 <div className="pdf-doc" key={doc.document_id}>
                   <div className="pdf-doc-head">
                     <span className="pdf-doc-market">{doc.market_code}</span>
