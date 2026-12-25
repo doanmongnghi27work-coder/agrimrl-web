@@ -33,3 +33,19 @@ commodity codes, skipped rows, and inserted and updated MRL records.
 The import runs in one transaction. Applicable records are reconciled by
 date while future records remain upcoming. A repeat run matches the same
 ingredient, commodity, document and application date.
+
+## Required dates and columns
+
+The eight XML exports contain entry_force and ApplicationDate, plus an export
+Creation_Date. They do not contain a publication date or date attributes.
+The importer reads explicit publication/adoption metadata when present in
+future exports. Entry into force remains the effective date.
+
+At runtime the importer inspects non-null columns in all three target tables.
+For a required published_date without source metadata it uses effective_date,
+or today's date if both are missing. This is an approximate date for database
+compatibility, and the log reports how many documents used it. Existing
+effective dates are preserved. Fallbacks for other known metadata columns are
+logged by column. Unknown required fields with no safe default stop the
+transaction with the table and column name rather than inventing identifiers
+or regulatory values.
