@@ -30,35 +30,32 @@ def get_db():
 
 
 def promote_due_upcoming_records(conn):
-    """Tu dong chuyen cac quy dinh 'upcoming' da den ngay hieu luc sang 'active' va luu muc cu thanh 'historical'."""
-    today = date.today()
+    """Promote due records using the database's actual status values and key."""
+    from psycopg2 import sql
+    from eu_import_schema import introspect_schema, status_policy
+
     with conn.cursor() as cur:
+        schema = introspect_schema(cur)
+        if schema.errors:
+            raise ValueError("MRL schema errors: " + "; ".join(schema.errors))
+        policy = status_policy(cur, schema)
         cur.execute("""
             SELECT * FROM mrl_records
-            WHERE status = 'upcoming'
-              AND valid_from IS NOT NULL
-              AND valid_from <= %s;
-        """, (today,))
+            WHERE status::text = %s AND valid_from <= %s
+            ORDER BY valid_from ASC
+        """, (policy["upcoming"], date.today()))
         due_rows = cur.fetchall()
-
+        key_where = sql.SQL(" AND ").join(
+            sql.SQL("{} = %s").format(sql.Identifier(c)) for c in schema.primary_key)
         for row in due_rows:
-            # 1. Chuyen ban ghi active hien tai thanh historical (de web hien gach ngang muc cu)
             cur.execute("""
-                UPDATE mrl_records
-                SET status = 'historical'
-                WHERE ingredient_id = %s
-                  AND commodity_id = %s
-                  AND market_code = %s
-                  AND status = 'active';
-            """, (row["ingredient_id"], row["commodity_id"], row["market_code"]))
-
-            # 2. Kich hoat ban ghi upcoming thanh active
-            cur.execute("""
-                UPDATE mrl_records
-                SET status = 'active'
-                WHERE record_id = %s;
-            """, (row["record_id"],))
-
+                UPDATE mrl_records SET status = %s
+                WHERE ingredient_id = %s AND commodity_id = %s
+                  AND market_code = %s AND status::text = %s
+            """, (policy["past"], row["ingredient_id"], row["commodity_id"],
+                  row["market_code"], policy["active"]))
+            cur.execute(sql.SQL("UPDATE mrl_records SET status = %s WHERE {}").format(key_where),
+                        (policy["active"], *(row[c] for c in schema.primary_key)))
         conn.commit()
         print(f"[Lifecycle] Promoted {len(due_rows)} upcoming MRL records to active.")
 

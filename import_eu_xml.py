@@ -15,7 +15,8 @@ from db_helper import get_db_connection, make_slug
 from psycopg2 import sql
 from psycopg2.extras import execute_values
 from eu_required_columns import RequiredDefaults, load_required_columns, insert_row
-from eu_import_schema import load_import_schema, reconciliation_queries
+from eu_import_schema import introspect_schema, status_policy
+from eu_import_plan import ImportPlan, BASE
 
 
 def ingredient_name(residue_name):
@@ -256,26 +257,11 @@ class CommodityMatcher:
         return None, "unmatched"
 
 
-def load_commodity_matcher(cur):
-    cur.execute("""
-        SELECT table_schema, column_name FROM information_schema.columns
-        WHERE table_name = 'commodities' AND table_schema = ANY(current_schemas(false))
-        ORDER BY array_position(current_schemas(false), table_schema::name), ordinal_position
-    """)
-    schema_rows = cur.fetchall()
-    if not schema_rows:
-        raise ValueError("commodities table not found in current search path")
-    schema = schema_rows[0]["table_schema"]
-    columns = [r["column_name"] for r in schema_rows if r["table_schema"] == schema]
-    print("commodities columns: " + json.dumps(columns), flush=True)
-    if "commodity_id" not in columns:
-        raise ValueError("commodities has no commodity_id")
-    selected = ["commodity_id"] + [c for c in CODE_COLUMNS + NAME_COLUMNS if c in columns]
-    cur.execute(sql.SQL("SELECT {} FROM {}.{} ORDER BY commodity_id").format(
-        sql.SQL(", ").join(map(sql.Identifier, selected)),
-        sql.Identifier(schema), sql.Identifier("commodities")))
+def load_commodity_matcher(cur, schema, plan):
+    columns = list(schema.columns["commodities"])
+    plan.execute(cur, "commodities")
     rows = cur.fetchall()
-    samples = [{c: row.get(c) for c in selected if c in CODE_COLUMNS or c == "name_en"}
+    samples = [{c: row.get(c) for c in columns if c in CODE_COLUMNS or c == "name_en"}
                for row in rows[:10]]
     print("commodities sample: " + json.dumps(samples, ensure_ascii=False, default=str), flush=True)
     return CommodityMatcher(columns, rows), samples
@@ -285,32 +271,29 @@ def import_files(conn, paths):
     today = dt.date.today()
     stats = dict(read=0, matched=0, unmatched=0, skipped=0, inserted=0, updated=0)
     with conn.cursor() as cur:
-        primary_key = load_import_schema(cur)
-        matcher, commodity_samples = load_commodity_matcher(cur)
-        xml_samples = []
-        match_counts = dict(code=0, name=0, unmatched=0)
-        unmatched_codes = set()
-        matched_ids = set()
-        required = load_required_columns(cur)
-        defaults = RequiredDefaults(required, today, primary_key=primary_key)
-        base_columns = ["ingredient_id", "commodity_id", "established_by_doc_id", "mrl_value",
-                        "is_lod", "is_default_mrl", "status", "valid_from",
-                        "market_residue_definition", "footnotes"]
-        stage_columns = base_columns + [
-            c for c, spec in required["mrl_records"].items()
-            if c not in base_columns and c != "market_code" and spec["column_default"] is None
-        ]
+        # Serialize importer runs through the transaction, including the preflight.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('agrimrl:eu-xml-import'))")
+        schema = introspect_schema(cur)
+        if schema.errors:
+            raise ValueError("EU schema errors: " + "; ".join(schema.errors))
+        policy = status_policy(cur, schema)
+        defaults = RequiredDefaults(schema, cur, today)
         defaults.validate_insert_columns({
-            "mrl_records": set(base_columns) | {"market_code"},
+            "mrl_records": set(BASE) | {"market_code"},
             "active_ingredients": {"slug", "standard_name_en", "cas_number", "is_banned_in_vn"},
             "regulatory_documents": {"market_code", "document_number", "title", "published_date",
                                      "effective_date", "source_url"},
         })
-        column_sql = sql.SQL(", ").join(map(sql.Identifier, stage_columns))
-        cur.execute(sql.SQL("CREATE TEMP TABLE eu_stage ON COMMIT DROP AS "
-                            "SELECT {} FROM mrl_records WITH NO DATA").format(column_sql))
+        plan = ImportPlan(schema, defaults, policy)
+        plan.probe(cur)
+        matcher, commodity_samples = load_commodity_matcher(cur, schema, plan)
+        xml_samples = []
+        match_counts = dict(code=0, name=0, unmatched=0)
+        unmatched_codes = set()
+        matched_ids = set()
+        plan.execute(cur, "stage")
         # Load existing slugs once to avoid a database round trip per known ingredient.
-        cur.execute("SELECT slug, ingredient_id FROM active_ingredients")
+        plan.execute(cur, "ingredients")
         ingredients = {row["slug"]: row["ingredient_id"] for row in cur.fetchall()}
         documents = {}
         batch = []
@@ -345,33 +328,24 @@ def import_files(conn, paths):
                     stats["skipped"] += 1
                     continue
                 if slug not in ingredients:
-                    cur.execute("SELECT ingredient_id FROM active_ingredients WHERE slug = %s", (slug,))
+                    plan.execute(cur, "find_ingredient", (slug,))
                     found = cur.fetchone()
                     if not found:
                         insert_row(cur, "active_ingredients", {
                             "slug": slug, "standard_name_en": standard_name[:100],
                             "cas_number": item["cas"], "is_banned_in_vn": False,
                         }, defaults, conflict_slug=True)
-                        cur.execute("SELECT ingredient_id FROM active_ingredients WHERE slug = %s", (slug,))
+                        plan.execute(cur, "find_ingredient", (slug,))
                         found = cur.fetchone()
                     ingredients[slug] = found["ingredient_id"]
                 doc = item["document"]
                 if doc not in documents:
-                    cur.execute("""
-                        SELECT document_id FROM regulatory_documents
-                        WHERE market_code = 'EU' AND document_number = %s LIMIT 1
-                    """, (doc,))
+                    plan.execute(cur, "find_document", ("EU", doc))
                     found = cur.fetchone()
                     if found:
                         documents[doc] = found["document_id"]
-                        cur.execute("""
-                            UPDATE regulatory_documents
-                            SET effective_date = COALESCE(effective_date, %s),
-                                published_date = COALESCE(published_date, %s),
-                                source_url = COALESCE(source_url, %s),
-                                title = COALESCE(%s, title)
-                            WHERE document_id = %s
-                        """, (item["effective"], item["published"], item["url"], item.get("title"), documents[doc]))
+                        plan.execute(cur, "update_document", (
+                            item["effective"], item["published"], item["url"], item.get("title"), documents[doc]))
                     else:
                         documents[doc] = insert_row(cur, "regulatory_documents", {
                             "market_code": "EU", "document_number": doc,
@@ -380,14 +354,14 @@ def import_files(conn, paths):
                         }, defaults, returning="document_id")
                 value, lod = item["mrl"]
                 start = item["valid_from"]
-                status = "upcoming" if start > today else "superseded"
-                row = dict(zip(base_columns, (
+                status = policy["upcoming"] if start > today else policy["past"]
+                row = dict(zip(BASE, (
                     ingredients[slug], commodity, documents[doc], value, lod, False,
                     status, start, item["residue"], item["notes"],
                 )))
                 row["market_code"] = "EU"
                 row = defaults.fill("mrl_records", row)
-                batch.append(tuple(row[c] for c in stage_columns))
+                batch.append(tuple(row[c] for c in plan.stage_columns))
                 if len(batch) >= 1000:
                     flush()
         flush()
@@ -404,46 +378,19 @@ def import_files(conn, paths):
         stats["matched_by_name"] = match_counts["name"]
         stats["matched_commodities"] = len(matched_ids)
         stats["unmatched_commodities"] = len(unmatched_codes)
-        # Deduplicate repeated exports before merging. Match documents and
-        # application dates so a future change never overwrites the current MRL.
-        cur.execute("""
-            CREATE TEMP TABLE eu_unique ON COMMIT DROP AS
-            SELECT DISTINCT ON (ingredient_id, commodity_id, established_by_doc_id, valid_from) *
-            FROM eu_stage
-            ORDER BY ingredient_id, commodity_id, established_by_doc_id, valid_from,
-                     mrl_value DESC, is_lod DESC
-        """)
-        cur.execute("CREATE INDEX ON eu_unique (ingredient_id, commodity_id, established_by_doc_id, valid_from)")
-        cur.execute("ANALYZE eu_unique")
-        cur.execute("""
-            UPDATE mrl_records m SET
-                mrl_value = s.mrl_value, is_lod = s.is_lod,
-                market_residue_definition = COALESCE(s.market_residue_definition, m.market_residue_definition),
-                footnotes = COALESCE(s.footnotes, m.footnotes)
-            FROM eu_unique s
-            WHERE m.market_code = 'EU' AND m.ingredient_id = s.ingredient_id
-              AND m.commodity_id = s.commodity_id
-              AND m.established_by_doc_id = s.established_by_doc_id
-              AND m.valid_from = s.valid_from
-              AND (m.mrl_value, m.is_lod, m.market_residue_definition, m.footnotes)
-                  IS DISTINCT FROM
-                  (s.mrl_value, s.is_lod, COALESCE(s.market_residue_definition, m.market_residue_definition),
-                   COALESCE(s.footnotes, m.footnotes))
-        """)
+        plan.execute(cur, "unique")
+        plan.execute(cur, "index")
+        plan.execute(cur, "analyze")
+        plan.execute(cur, "update")
         stats["updated"] = cur.rowcount
-        cur.execute(sql.SQL("""
-            INSERT INTO mrl_records ({}, market_code)
-            SELECT s.*, 'EU' FROM eu_unique s
-            WHERE NOT EXISTS (
-                SELECT 1 FROM mrl_records m WHERE m.market_code = 'EU'
-                  AND m.ingredient_id = s.ingredient_id AND m.commodity_id = s.commodity_id
-                  AND m.established_by_doc_id = s.established_by_doc_id AND m.valid_from = s.valid_from
-            )
-        """).format(column_sql))
+        plan.execute(cur, "insert")
         stats["inserted"] = cur.rowcount
-        # Reconcile only touched pairs using the actual primary key.
-        for query in reconciliation_queries(primary_key):
-            cur.execute(query)
+        plan.execute(cur, "missing")
+        missing = cur.fetchone()["missing"]
+        if missing:
+            raise ValueError(f"{missing} MRL rows could not be inserted due to a unique conflict; rolling back")
+        for name in ("winners", "demote", "promote"):
+            plan.execute(cur, name)
     defaults.report()
     stats["publication_date_fallbacks"] = defaults.publication_fallbacks
     conn.commit()

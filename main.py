@@ -137,8 +137,8 @@ async def get_stats(response: Response):
                     (SELECT COUNT(*) FROM active_ingredients) AS ingredients_count,
                     (SELECT COUNT(*) FROM commodities) AS commodities_count,
                     (SELECT COUNT(*) FROM markets) AS markets_count,
-                    (SELECT COUNT(*) FROM mrl_records WHERE status = 'active') AS active_records_count,
-                    (SELECT COUNT(*) FROM mrl_records WHERE status = 'upcoming') AS upcoming_records_count,
+                    (SELECT COUNT(*) FROM mrl_records WHERE status::text = 'active') AS active_records_count,
+                    (SELECT COUNT(*) FROM mrl_records WHERE status::text = 'upcoming') AS upcoming_records_count,
                     (SELECT COUNT(*) FROM regulatory_documents) AS documents_count,
                     (SELECT MAX(COALESCE(effective_date, published_date))::text FROM regulatory_documents) AS latest_document_date;
             """)
@@ -180,7 +180,7 @@ async def get_market_coverage(response: Response):
                 SELECT
                     market_code,
                     COUNT(DISTINCT ingredient_id) AS ingredients_with_mrl,
-                    COUNT(*) FILTER (WHERE status = 'active') AS active_records
+                    COUNT(*) FILTER (WHERE status::text = 'active') AS active_records
                 FROM mrl_records
                 WHERE market_code = ANY(%s)
                 GROUP BY market_code
@@ -281,7 +281,7 @@ async def list_regulatory_documents(
                                       WHERE mr.established_by_doc_id = rd.document_id
                                         AND mr.ingredient_id::text = %s
                                         AND mr.market_code = ANY(%s)
-                                        AND mr.status = 'active'
+                                        AND mr.status::text = 'active'
                                   )
                                   OR rd.title ILIKE %s
                                   OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
@@ -355,7 +355,7 @@ async def list_regulatory_documents(
                                   WHERE mr.established_by_doc_id = rd.document_id
                                     AND mr.commodity_id::text = %s
                                     AND mr.market_code = ANY(%s)
-                                    AND mr.status = 'active'
+                                    AND mr.status::text = 'active'
                               )
                             ORDER BY rd.document_id, rd.effective_date DESC NULLS LAST, rd.market_code ASC
                         ) d
@@ -395,7 +395,7 @@ async def search_ingredients(
                 FROM active_ingredients ai
                 LEFT JOIN mrl_records mr
                     ON ai.ingredient_id = mr.ingredient_id
-                    AND mr.status = 'active'
+                    AND mr.status::text = 'active'
                 WHERE (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
                 GROUP BY ai.ingredient_id, ai.slug, ai.cas_number, ai.standard_name_en, ai.is_banned_in_vn
                 ORDER BY ai.standard_name_en ASC
@@ -413,13 +413,15 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
     for r in records_for_cell:
         st = (r.get("status") or "active").lower()
         start = r.get("valid_from") or r.get("effective_date")
+        if st in ("upcoming", "scheduled", "pending"):
+            st = "upcoming"
         if st in ("active", "upcoming") and start:
             st = "upcoming" if str(start)[:10] > date.today().isoformat() else "active"
         if st == "active" and active_rec is None:
             active_rec = r
         elif st == "upcoming" and upcoming_rec is None:
             upcoming_rec = r
-        elif st in ("superseded", "revoked", "historical") and previous_rec is None:
+        elif st in ("superseded", "revoked", "historical", "archived", "replaced", "inactive") and previous_rec is None:
             previous_rec = r
 
     base = active_rec or upcoming_rec or previous_rec

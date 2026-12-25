@@ -49,3 +49,28 @@ effective dates are preserved. Fallbacks for other known metadata columns are
 logged by column. Unknown required fields with no safe default stop the
 transaction with the table and column name rather than inventing identifiers
 or regulatory values.
+
+## Schema preflight
+
+Before opening XML streams, the importer reads column types, nullability,
+defaults, enum labels, primary/unique/foreign/check constraints and unique
+indexes. It selects status values supported by the database, checks
+single-column CHECK constraints for candidate metadata, and discovers the
+MRL primary key. Missing required columns or unsupported status roles stop
+the import before parsing.
+
+The shared SQL plan is probed with EXPLAIN and temporary tables inside a
+savepoint. Probe errors are collected and the savepoint is rolled back.
+EXPLAIN validates SQL and type resolution. Data-dependent CHECK and foreign
+key constraints are enforced by PostgreSQL on the actual writes. A unique
+conflict that prevents a logical MRL row from being stored aborts the
+transaction. The importer commits only after reconciliation succeeds.
+
+The required semantic columns are listed in eu_import_schema.py. The
+preflight reports missing columns together. It cannot infer arbitrary
+renamings of fields such as the MRL value or document number.
+
+To run the optional PostgreSQL integration tests, set EU_TEST_DATABASE_URL
+to a disposable PostgreSQL database and run python -m unittest discover -s tests.
+Set EU_TEST_REAL_EXPORTS=1 to include all eight XML exports. The tests create
+a random test schema in a rollback-only transaction.
