@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import os
+from datetime import date
 import threading
 from typing import Optional
 import psycopg2
@@ -249,7 +250,6 @@ async def list_regulatory_documents(
                                       WHERE mr.established_by_doc_id = rd.document_id
                                         AND mr.ingredient_id::text = %s
                                         AND mr.market_code = ANY(%s)
-                                        AND mr.status = 'upcoming'
                                   )
                                   OR rd.title ILIKE %s
                                   OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
@@ -325,17 +325,15 @@ async def list_regulatory_documents(
                                       WHERE mr.established_by_doc_id = rd.document_id
                                         AND mr.commodity_id::text = %s
                                         AND mr.market_code = ANY(%s)
-                                        AND mr.status = 'upcoming'
                                   )
                                   OR rd.title ILIKE %s
-                                  OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                                   OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                               )
                             ORDER BY rd.document_id, rd.effective_date ASC, rd.market_code ASC
                         ) d
                         ORDER BY d.effective_date ASC NULLS LAST, d.market_code ASC, d.document_number ASC
                         LIMIT %s;
-                    """, (market_list, commodity_id, market_list, kw_en, kw_en, kw_vi, document_limit))
+                    """, (market_list, commodity_id, market_list, kw_en, kw_vi, document_limit))
                     upcoming_docs = cur.fetchall()                    # 2. Van ban hien hanh ap dung cho nong san dang chon
                     cur.execute("""
                         SELECT *
@@ -414,6 +412,9 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
 
     for r in records_for_cell:
         st = (r.get("status") or "active").lower()
+        start = r.get("valid_from") or r.get("effective_date")
+        if st in ("active", "upcoming") and start:
+            st = "upcoming" if str(start)[:10] > date.today().isoformat() else "active"
         if st == "active" and active_rec is None:
             active_rec = r
         elif st == "upcoming" and upcoming_rec is None:
