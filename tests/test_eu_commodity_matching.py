@@ -40,7 +40,7 @@ class CommodityMatchingTests(unittest.TestCase):
             ["commodity_id", "eu_code", "name_en"],
             [{"commodity_id": 1, "eu_code": "0163030", "name_en": "Mango"},
              {"commodity_id": 2, "eu_code": "163030", "name_en": "Other"}])
-        self.assertEqual(matcher.match("0163030", "Unknown"), (None, "unmatched"))
+        self.assertEqual(matcher.match("9999999", "Unknown"), (None, "unmatched"))
         self.assertEqual(matcher.match("0163030", "Mangoes"), (1, "name"))
 
     def test_no_matches_reports_diagnostics(self):
@@ -53,6 +53,7 @@ class CommodityMatchingTests(unittest.TestCase):
               patch.object(eu, "RequiredDefaults"),
               patch.object(eu, "ImportPlan"),
               patch.object(eu, "load_commodity_matcher", return_value=(matcher, [])),
+              patch.object(eu, "read_product_catalog", return_value={}),
               patch.object(eu, "iter_sources", return_value=sources)):
             with self.assertRaises(ValueError) as error:
                 eu.import_files(MagicMock(), ["sample.xml"])

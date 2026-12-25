@@ -19,9 +19,7 @@ class ImportPlan:
             if c not in BASE and c != "market_code" and spec["column_default"] is None]
         columns = sql.SQL(", ").join(map(sql.Identifier, self.stage_columns))
         commodity_cols = ["commodity_id"] + [
-            c for c in ("eu_annex_code", "eu_code", "eu_annex_i_code", "product_code",
-                        "annex_i_code", "annex_code", "eu_product_code", "codex_code",
-                        "name_en", "aliases", "name_vi") if c in schema.columns["commodities"]]
+            c for c in ("codex_code", "name_en", "name_vi") if c in schema.columns["commodities"]]
         self.queries = {
             "commodities": sql.SQL("SELECT {} FROM commodities ORDER BY commodity_id").format(
                 sql.SQL(", ").join(map(sql.Identifier, commodity_cols))),
@@ -30,7 +28,7 @@ class ImportPlan:
             "find_document": sql.SQL("""SELECT document_id FROM regulatory_documents
                 WHERE market_code = %s AND document_number = %s LIMIT 1"""),
             "update_document": sql.SQL("""UPDATE regulatory_documents
-                SET effective_date = COALESCE(effective_date, %s),
+                SET effective_date = CASE WHEN %s THEN %s ELSE COALESCE(effective_date, %s) END,
                     published_date = COALESCE(published_date, %s),
                     source_url = COALESCE(source_url, %s), title = COALESCE(%s, title)
                 WHERE document_id = %s"""),
@@ -133,7 +131,7 @@ class ImportPlan:
             ("ingredients", self.queries["ingredients"], (), False),
             ("find_ingredient", self.queries["find_ingredient"], ("eu-preflight",), False),
             ("find_document", self.queries["find_document"], ("EU", "EU preflight"), False),
-            ("update_document", self.queries["update_document"], (today, today, None, None, None), False),
+            ("update_document", self.queries["update_document"], (False, today, today, today, None, None, None), False),
             ("insert_ingredient", slug_sql, slug_params, False),
             ("insert_document", doc_sql, doc_params, False),
             ("stage", self.queries["stage"], (), True),
