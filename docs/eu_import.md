@@ -10,7 +10,11 @@ psycopg2-binary, and run python import_eu_xml.py. Optional positional
 arguments are XML/ZIP paths or glob patterns.
 
 The importer reads Pesticides/Substances and its Product children. Product_code
-is matched to commodities.codex_code as a seven-digit Annex I code. It uses
+is matched against available EU, product, Annex I and codex code columns
+discovered through information_schema. Codes are normalized before comparison.
+When no unique code matches, normalized name_en, aliases and name_vi are tried.
+Ambiguous matches are skipped. The Actions log lists the discovered columns,
+sample rows, XML code/name pairs, match counts and unmatched codes. It uses
 MRL and ApplicationDate, entry_force and directive, and the available
 Substances_ft and MRL_ft notes. Dated NewMRL values are separate changes.
 Undated NewMRL placeholders and nonnumeric MRLs are skipped. These exports

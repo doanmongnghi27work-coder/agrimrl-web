@@ -2,6 +2,9 @@
 import argparse
 import datetime as dt
 import glob
+import json
+import unicodedata
+from collections import defaultdict
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -9,6 +12,7 @@ import zipfile
 from decimal import Decimal
 
 from db_helper import get_db_connection, make_slug
+from psycopg2 import sql
 from psycopg2.extras import execute_values
 
 
@@ -90,7 +94,8 @@ def iter_records(stream):
         effective = parse_date(element.findtext("entry_force"))
         sub_notes = [x.text.strip() for x in element.findall("Substances_ft/Footnotes_sub") if x.text and x.text.strip()]
         for product in element.findall("Product"):
-            code = (product.findtext("Product_code") or "").strip().zfill(7)
+            code = (product.findtext("Product_code") or "").strip()
+            product_name = (product.findtext("Product_name") or "").strip()
             raw = product.findtext("MRL")
             start = parse_date(product.findtext("ApplicationDate")) or effective
             if start and effective:
@@ -107,7 +112,7 @@ def iter_records(stream):
             for value, valid_from in changes:
                 parsed = parse_mrl(value)
                 yield {
-                    "name": name, "code": code, "mrl": parsed,
+                    "name": name, "code": code, "product_name": product_name, "mrl": parsed,
                     "document": doc, "url": url, "effective": effective,
                     "published": None, "cas": None, "valid_from": valid_from,
                     "residue": name, "notes": "\n".join(notes) or None,
@@ -132,7 +137,7 @@ def iter_sources(paths):
     # of OJ L 2026/1546. The XML exports do not contain this regulation.
     for name in ("Benomyl", "Carbendazim", "Thiophanate-methyl"):
         yield "EUR-Lex 2026/1546 mango supplement", iter([{
-            "name": name, "code": "0163030", "mrl": (Decimal("0.01"), True),
+            "name": name, "code": "0163030", "product_name": "Mangoes", "mrl": (Decimal("0.01"), True),
             "document": "Reg. (EU) 2026/1546",
             "url": "https://data.europa.eu/eli/reg/2026/1546/oj",
             "title": "Commission Regulation (EU) 2026/1546 on MRLs for benomyl, carbendazim and thiophanate-methyl",
@@ -142,20 +147,131 @@ def iter_sources(paths):
         }])
 
 
+CODE_COLUMNS = ("eu_annex_code", "eu_code", "eu_annex_i_code", "product_code",
+                "annex_i_code", "annex_code", "eu_product_code", "codex_code")
+NAME_COLUMNS = ("name_en", "aliases", "name_vi")
+
+
+def normalize_code(value):
+    if value is None or isinstance(value, bool):
+        return None
+    text = re.sub(r"\s+", "", str(value)).strip("[](){}#'\"")
+    if re.fullmatch(r"\d+\.0+", text):
+        text = text.split(".")[0]
+    match = re.fullmatch(r"(?:(?:EU|P)[\s:/._-]*)*(\d+)(?:-[A-Za-z0-9]+)?", text, re.I)
+    if not match:
+        return None
+    digits = match.group(1).lstrip("0")
+    # Annex I product codes have six or seven significant digits.
+    if len(digits) not in (6, 7):
+        return None
+    return digits.zfill(7)
+
+
+def normalize_name(value):
+    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    return "".join(ch for ch in text if ch.isalnum() and not unicodedata.combining(ch))
+
+
+def name_keys(value):
+    key = normalize_name(value)
+    keys = {key} if key else set()
+    # Match common English plural forms without substring matching.
+    if len(key) > 4 and key.endswith("ies"):
+        keys.add(key[:-3] + "y")
+    if len(key) > 4 and key.endswith("es"):
+        keys.add(key[:-2])
+    if len(key) > 3 and key.endswith("s") and not key.endswith("ss"):
+        keys.add(key[:-1])
+    return keys
+
+
+def alias_values(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from alias_values(item)
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            yield from alias_values(item)
+    elif isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, (list, dict)):
+            yield from alias_values(parsed)
+        else:
+            # PostgreSQL arrays normally arrive as lists through psycopg2.
+            yield from (part.strip() for part in re.split(r"[;|]", value) if part.strip())
+
+
+class CommodityMatcher:
+    def __init__(self, columns, rows):
+        self.columns = columns
+        self.code_columns = [c for c in CODE_COLUMNS if c in columns]
+        self.name_columns = [c for c in NAME_COLUMNS if c in columns]
+        self.codes = defaultdict(set)
+        self.names = defaultdict(set)
+        for row in rows:
+            cid = row["commodity_id"]
+            for col in self.code_columns:
+                code = normalize_code(row.get(col))
+                if code:
+                    self.codes[code].add(cid)
+            for col in self.name_columns:
+                for name in alias_values(row.get(col)):
+                    parts = name.split(",") if col == "aliases" else [name]
+                    for part in parts:
+                        for key in name_keys(part):
+                            self.names[key].add(cid)
+
+    def match(self, code, name):
+        key = normalize_code(code)
+        ids = self.codes.get(key, set()) if key else set()
+        if len(ids) == 1:
+            return next(iter(ids)), "code"
+        name_ids = set()
+        for key in name_keys(name):
+            name_ids.update(self.names.get(key, ()))
+        if len(name_ids) == 1:
+            return next(iter(name_ids)), "name"
+        return None, "unmatched"
+
+
+def load_commodity_matcher(cur):
+    cur.execute("""
+        SELECT table_schema, column_name FROM information_schema.columns
+        WHERE table_name = 'commodities' AND table_schema = ANY(current_schemas(false))
+        ORDER BY array_position(current_schemas(false), table_schema::name), ordinal_position
+    """)
+    schema_rows = cur.fetchall()
+    if not schema_rows:
+        raise ValueError("commodities table not found in current search path")
+    schema = schema_rows[0]["table_schema"]
+    columns = [r["column_name"] for r in schema_rows if r["table_schema"] == schema]
+    print("commodities columns: " + json.dumps(columns), flush=True)
+    if "commodity_id" not in columns:
+        raise ValueError("commodities has no commodity_id")
+    selected = ["commodity_id"] + [c for c in CODE_COLUMNS + NAME_COLUMNS if c in columns]
+    cur.execute(sql.SQL("SELECT {} FROM {}.{} ORDER BY commodity_id").format(
+        sql.SQL(", ").join(map(sql.Identifier, selected)),
+        sql.Identifier(schema), sql.Identifier("commodities")))
+    rows = cur.fetchall()
+    samples = [{c: row.get(c) for c in selected if c in CODE_COLUMNS or c == "name_en"}
+               for row in rows[:10]]
+    print("commodities sample: " + json.dumps(samples, ensure_ascii=False, default=str), flush=True)
+    return CommodityMatcher(columns, rows), samples
+
+
 def import_files(conn, paths):
     today = dt.date.today()
     stats = dict(read=0, matched=0, unmatched=0, skipped=0, inserted=0, updated=0)
-    matched_codes, unmatched_codes = set(), set()
     with conn.cursor() as cur:
-        cur.execute("SELECT commodity_id, codex_code FROM commodities")
-        commodities = {}
-        for row in cur.fetchall():
-            code = re.sub(r"\D", "", str(row["codex_code"] or ""))
-            if code:
-                key = code.zfill(7)
-                if key in commodities and commodities[key] != row["commodity_id"]:
-                    raise ValueError("Ambiguous commodity code: " + key)
-                commodities[key] = row["commodity_id"]
+        matcher, commodity_samples = load_commodity_matcher(cur)
+        xml_samples = []
+        match_counts = dict(code=0, name=0, unmatched=0)
+        unmatched_codes = set()
+        matched_ids = set()
         cur.execute("""
             CREATE TEMP TABLE eu_stage ON COMMIT DROP AS
             SELECT ingredient_id, commodity_id, established_by_doc_id, mrl_value,
@@ -177,13 +293,17 @@ def import_files(conn, paths):
                 print("Reading " + name, flush=True)
             for item in records:
                 stats["read"] += 1
-                commodity = commodities.get(item["code"])
+                pair = (item["code"], item.get("product_name", ""))
+                if len(xml_samples) < 10 and pair not in xml_samples:
+                    xml_samples.append(pair)
+                commodity, method = matcher.match(*pair)
+                match_counts[method] += 1
                 if commodity is None:
                     stats["unmatched"] += 1
                     unmatched_codes.add(item["code"])
                     continue
                 stats["matched"] += 1
-                matched_codes.add(item["code"])
+                matched_ids.add(commodity)
                 if not item["mrl"] or not item["name"] or not item["document"] or not item["valid_from"]:
                     stats["skipped"] += 1
                     continue
@@ -231,9 +351,18 @@ def import_files(conn, paths):
                 if len(batch) >= 1000:
                     flush()
         flush()
-        if not matched_codes:
-            raise ValueError("No EU Annex I codes matched commodities.codex_code")
-        stats["matched_commodities"] = len(matched_codes)
+        diagnostics = {
+            "columns": matcher.columns, "commodity_samples": commodity_samples,
+            "xml_samples": xml_samples, "match_counts": match_counts,
+            "unmatched_codes": sorted(unmatched_codes),
+        }
+        print("EU commodity matching: " + json.dumps(diagnostics, ensure_ascii=False, default=str), flush=True)
+        if not stats["matched"]:
+            raise ValueError("No EU Annex I commodities matched: " +
+                             json.dumps(diagnostics, ensure_ascii=False, default=str))
+        stats["matched_by_code"] = match_counts["code"]
+        stats["matched_by_name"] = match_counts["name"]
+        stats["matched_commodities"] = len(matched_ids)
         stats["unmatched_commodities"] = len(unmatched_codes)
         # Deduplicate repeated exports before merging. Match documents and
         # application dates so a future change never overwrites the current MRL.
