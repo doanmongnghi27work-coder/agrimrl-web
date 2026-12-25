@@ -15,6 +15,7 @@ from db_helper import get_db_connection, make_slug
 from psycopg2 import sql
 from psycopg2.extras import execute_values
 from eu_required_columns import RequiredDefaults, load_required_columns, insert_row
+from eu_import_schema import load_import_schema, reconciliation_queries
 
 
 def ingredient_name(residue_name):
@@ -284,13 +285,14 @@ def import_files(conn, paths):
     today = dt.date.today()
     stats = dict(read=0, matched=0, unmatched=0, skipped=0, inserted=0, updated=0)
     with conn.cursor() as cur:
+        primary_key = load_import_schema(cur)
         matcher, commodity_samples = load_commodity_matcher(cur)
         xml_samples = []
         match_counts = dict(code=0, name=0, unmatched=0)
         unmatched_codes = set()
         matched_ids = set()
         required = load_required_columns(cur)
-        defaults = RequiredDefaults(required, today)
+        defaults = RequiredDefaults(required, today, primary_key=primary_key)
         base_columns = ["ingredient_id", "commodity_id", "established_by_doc_id", "mrl_value",
                         "is_lod", "is_default_mrl", "status", "valid_from",
                         "market_residue_definition", "footnotes"]
@@ -298,10 +300,18 @@ def import_files(conn, paths):
             c for c, spec in required["mrl_records"].items()
             if c not in base_columns and c != "market_code" and spec["column_default"] is None
         ]
+        defaults.validate_insert_columns({
+            "mrl_records": set(base_columns) | {"market_code"},
+            "active_ingredients": {"slug", "standard_name_en", "cas_number", "is_banned_in_vn"},
+            "regulatory_documents": {"market_code", "document_number", "title", "published_date",
+                                     "effective_date", "source_url"},
+        })
         column_sql = sql.SQL(", ").join(map(sql.Identifier, stage_columns))
         cur.execute(sql.SQL("CREATE TEMP TABLE eu_stage ON COMMIT DROP AS "
                             "SELECT {} FROM mrl_records WITH NO DATA").format(column_sql))
-        ingredients = {}
+        # Load existing slugs once to avoid a database round trip per known ingredient.
+        cur.execute("SELECT slug, ingredient_id FROM active_ingredients")
+        ingredients = {row["slug"]: row["ingredient_id"] for row in cur.fetchall()}
         documents = {}
         batch = []
 
@@ -431,35 +441,9 @@ def import_files(conn, paths):
             )
         """).format(column_sql))
         stats["inserted"] = cur.rowcount
-        # Reconcile only pairs touched by this import. Keep future records
-        # upcoming and select the latest applicable record for each pair.
-        cur.execute("""
-            CREATE TEMP TABLE eu_winners ON COMMIT DROP AS
-            SELECT DISTINCT ON (m.ingredient_id, m.commodity_id) m.record_id
-            FROM mrl_records m
-            WHERE m.market_code = 'EU' AND m.valid_from <= CURRENT_DATE
-              AND (m.status = 'active' OR EXISTS (
-                  SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
-                    AND s.commodity_id = m.commodity_id
-                    AND s.established_by_doc_id = m.established_by_doc_id
-                    AND s.valid_from = m.valid_from
-              ))
-              AND m.status IN ('active', 'superseded', 'historical', 'upcoming')
-              AND EXISTS (SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
-                           AND s.commodity_id = m.commodity_id)
-            ORDER BY m.ingredient_id, m.commodity_id, m.valid_from DESC, m.record_id DESC
-        """)
-        cur.execute("""
-            UPDATE mrl_records m SET status = 'superseded'
-            WHERE m.market_code = 'EU' AND m.status = 'active'
-              AND EXISTS (SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
-                           AND s.commodity_id = m.commodity_id)
-              AND NOT EXISTS (SELECT 1 FROM eu_winners w WHERE w.record_id = m.record_id)
-        """)
-        cur.execute("""
-            UPDATE mrl_records SET status = 'active'
-            WHERE record_id IN (SELECT record_id FROM eu_winners) AND status <> 'active'
-        """)
+        # Reconcile only touched pairs using the actual primary key.
+        for query in reconciliation_queries(primary_key):
+            cur.execute(query)
     defaults.report()
     stats["publication_date_fallbacks"] = defaults.publication_fallbacks
     conn.commit()
