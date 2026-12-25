@@ -1,0 +1,4227 @@
+{
+  "0100000": {
+    "xml_names": [
+      "FRUITS, FRESH or FROZEN; TREE NUTS"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0110000": {
+    "xml_names": [
+      "Citrus fruits"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0110010": {
+    "xml_names": [
+      "Grapefruits"
+    ],
+    "group": false,
+    "en": [
+      "Grapefruits",
+      "grapefruit"
+    ],
+    "vi": [
+      "bưởi chùm"
+    ]
+  },
+  "0110020": {
+    "xml_names": [
+      "Oranges"
+    ],
+    "group": false,
+    "en": [
+      "Oranges"
+    ],
+    "vi": [
+      "cam"
+    ]
+  },
+  "0110030": {
+    "xml_names": [
+      "Lemons"
+    ],
+    "group": false,
+    "en": [
+      "Lemons"
+    ],
+    "vi": [
+      "chanh vàng"
+    ]
+  },
+  "0110040": {
+    "xml_names": [
+      "Limes"
+    ],
+    "group": false,
+    "en": [
+      "Limes"
+    ],
+    "vi": [
+      "chanh xanh",
+      "chanh không hạt"
+    ]
+  },
+  "0110050": {
+    "xml_names": [
+      "Mandarins"
+    ],
+    "group": false,
+    "en": [
+      "Mandarins",
+      "mandarin",
+      "tangerine"
+    ],
+    "vi": [
+      "quýt"
+    ]
+  },
+  "0110990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0120000": {
+    "xml_names": [
+      "Tree nuts"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0120010": {
+    "xml_names": [
+      "Almonds"
+    ],
+    "group": false,
+    "en": [
+      "Almonds"
+    ],
+    "vi": [
+      "hạnh nhân"
+    ]
+  },
+  "0120020": {
+    "xml_names": [
+      "Brazil nuts"
+    ],
+    "group": false,
+    "en": [
+      "Brazil nuts"
+    ],
+    "vi": [
+      "hạt Brazil"
+    ]
+  },
+  "0120030": {
+    "xml_names": [
+      "Cashew nuts"
+    ],
+    "group": false,
+    "en": [
+      "Cashew nuts"
+    ],
+    "vi": [
+      "hạt điều"
+    ]
+  },
+  "0120040": {
+    "xml_names": [
+      "Chestnuts"
+    ],
+    "group": false,
+    "en": [
+      "Chestnuts"
+    ],
+    "vi": [
+      "hạt dẻ"
+    ]
+  },
+  "0120050": {
+    "xml_names": [
+      "Coconuts"
+    ],
+    "group": false,
+    "en": [
+      "Coconuts"
+    ],
+    "vi": [
+      "dừa"
+    ]
+  },
+  "0120060": {
+    "xml_names": [
+      "Hazelnuts/cobnuts"
+    ],
+    "group": false,
+    "en": [
+      "Hazelnuts/cobnuts",
+      "hazelnut",
+      "cobnut"
+    ],
+    "vi": [
+      "hạt phỉ"
+    ]
+  },
+  "0120070": {
+    "xml_names": [
+      "Macadamias"
+    ],
+    "group": false,
+    "en": [
+      "Macadamias"
+    ],
+    "vi": [
+      "hạt macadamia"
+    ]
+  },
+  "0120080": {
+    "xml_names": [
+      "Pecans"
+    ],
+    "group": false,
+    "en": [
+      "Pecans"
+    ],
+    "vi": [
+      "hạt hồ đào"
+    ]
+  },
+  "0120090": {
+    "xml_names": [
+      "Pine nut kernels"
+    ],
+    "group": false,
+    "en": [
+      "Pine nut kernels",
+      "pine nut",
+      "pignolia"
+    ],
+    "vi": [
+      "hạt thông"
+    ]
+  },
+  "0120100": {
+    "xml_names": [
+      "Pistachios"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0120110": {
+    "xml_names": [
+      "Walnuts"
+    ],
+    "group": false,
+    "en": [
+      "Walnuts"
+    ],
+    "vi": [
+      "óc chó"
+    ]
+  },
+  "0120990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0130000": {
+    "xml_names": [
+      "Pome fruits"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0130010": {
+    "xml_names": [
+      "Apples"
+    ],
+    "group": false,
+    "en": [
+      "Apples"
+    ],
+    "vi": [
+      "táo"
+    ]
+  },
+  "0130020": {
+    "xml_names": [
+      "Pears"
+    ],
+    "group": false,
+    "en": [
+      "Pears"
+    ],
+    "vi": [
+      "lê"
+    ]
+  },
+  "0130030": {
+    "xml_names": [
+      "Quinces"
+    ],
+    "group": false,
+    "en": [
+      "Quinces"
+    ],
+    "vi": [
+      "mộc qua"
+    ]
+  },
+  "0130040": {
+    "xml_names": [
+      "Medlars"
+    ],
+    "group": false,
+    "en": [
+      "Medlars"
+    ],
+    "vi": [
+      "sơn tra châu Âu"
+    ]
+  },
+  "0130050": {
+    "xml_names": [
+      "Loquats/Japanese medlars"
+    ],
+    "group": false,
+    "en": [
+      "Loquats/Japanese medlars",
+      "loquat",
+      "Japanese medlar"
+    ],
+    "vi": [
+      "tỳ bà"
+    ]
+  },
+  "0130990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0140000": {
+    "xml_names": [
+      "Stone fruits"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0140010": {
+    "xml_names": [
+      "Apricots"
+    ],
+    "group": false,
+    "en": [
+      "Apricots"
+    ],
+    "vi": [
+      "mơ"
+    ]
+  },
+  "0140020": {
+    "xml_names": [
+      "Cherries (sweet)"
+    ],
+    "group": false,
+    "en": [
+      "Cherries (sweet)"
+    ],
+    "vi": [
+      "anh đào ngọt"
+    ]
+  },
+  "0140030": {
+    "xml_names": [
+      "Peaches"
+    ],
+    "group": false,
+    "en": [
+      "Peaches"
+    ],
+    "vi": [
+      "đào"
+    ]
+  },
+  "0140040": {
+    "xml_names": [
+      "Plums"
+    ],
+    "group": false,
+    "en": [
+      "Plums"
+    ],
+    "vi": [
+      "mận"
+    ]
+  },
+  "0140990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0150000": {
+    "xml_names": [
+      "Berries and small fruits"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0151000": {
+    "xml_names": [
+      "(a) grapes"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0151010": {
+    "xml_names": [
+      "Table grapes"
+    ],
+    "group": false,
+    "en": [
+      "Table grapes"
+    ],
+    "vi": [
+      "nho ăn tươi"
+    ]
+  },
+  "0151020": {
+    "xml_names": [
+      "Wine grapes"
+    ],
+    "group": false,
+    "en": [
+      "Wine grapes"
+    ],
+    "vi": [
+      "nho làm rượu"
+    ]
+  },
+  "0152000": {
+    "xml_names": [
+      "(b) strawberries"
+    ],
+    "group": false,
+    "en": [
+      "(b) strawberries"
+    ],
+    "vi": [
+      "dâu tây"
+    ]
+  },
+  "0153000": {
+    "xml_names": [
+      "(c) cane fruits"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0153010": {
+    "xml_names": [
+      "Blackberries"
+    ],
+    "group": false,
+    "en": [
+      "Blackberries",
+      "blackberry"
+    ],
+    "vi": [
+      "mâm xôi đen"
+    ]
+  },
+  "0153020": {
+    "xml_names": [
+      "Dewberries"
+    ],
+    "group": false,
+    "en": [
+      "Dewberries",
+      "dewberry"
+    ],
+    "vi": [
+      "mâm xôi phủ sương"
+    ]
+  },
+  "0153030": {
+    "xml_names": [
+      "Raspberries (red and yellow)"
+    ],
+    "group": false,
+    "en": [
+      "Raspberries (red and yellow)"
+    ],
+    "vi": [
+      "mâm xôi"
+    ]
+  },
+  "0153990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0154000": {
+    "xml_names": [
+      "(d) other small fruits and berries"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0154010": {
+    "xml_names": [
+      "Blueberries"
+    ],
+    "group": false,
+    "en": [
+      "Blueberries",
+      "blueberry"
+    ],
+    "vi": [
+      "việt quất"
+    ]
+  },
+  "0154020": {
+    "xml_names": [
+      "Cranberries"
+    ],
+    "group": false,
+    "en": [
+      "Cranberries",
+      "cranberry"
+    ],
+    "vi": [
+      "nam việt quất"
+    ]
+  },
+  "0154030": {
+    "xml_names": [
+      "Currants (black, red and white)"
+    ],
+    "group": false,
+    "en": [
+      "Currants (black, red and white)"
+    ],
+    "vi": [
+      "lý chua"
+    ]
+  },
+  "0154040": {
+    "xml_names": [
+      "Gooseberries (green, red and yellow)"
+    ],
+    "group": false,
+    "en": [
+      "Gooseberries (green, red and yellow)"
+    ],
+    "vi": [
+      "lý gai"
+    ]
+  },
+  "0154050": {
+    "xml_names": [
+      "Rose hips"
+    ],
+    "group": false,
+    "en": [
+      "Rose hips"
+    ],
+    "vi": [
+      "quả tầm xuân"
+    ]
+  },
+  "0154060": {
+    "xml_names": [
+      "Mulberries (black and white)"
+    ],
+    "group": false,
+    "en": [
+      "Mulberries (black and white)",
+      "mulberry"
+    ],
+    "vi": [
+      "dâu tằm"
+    ]
+  },
+  "0154070": {
+    "xml_names": [
+      "Azaroles/Mediterranean medlars"
+    ],
+    "group": false,
+    "en": [
+      "Azaroles/Mediterranean medlars"
+    ],
+    "vi": [
+      "sơn tra Địa Trung Hải"
+    ]
+  },
+  "0154080": {
+    "xml_names": [
+      "Elderberries"
+    ],
+    "group": false,
+    "en": [
+      "Elderberries",
+      "elderberry"
+    ],
+    "vi": [
+      "quả cơm cháy"
+    ]
+  },
+  "0154990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0160000": {
+    "xml_names": [
+      "Miscellaneous fruitswith"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0161000": {
+    "xml_names": [
+      "(a) edible peel"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0161010": {
+    "xml_names": [
+      "Dates"
+    ],
+    "group": false,
+    "en": [
+      "Dates"
+    ],
+    "vi": [
+      "chà là"
+    ]
+  },
+  "0161020": {
+    "xml_names": [
+      "Figs"
+    ],
+    "group": false,
+    "en": [
+      "Figs"
+    ],
+    "vi": [
+      "sung",
+      "vả"
+    ]
+  },
+  "0161030": {
+    "xml_names": [
+      "Table olives"
+    ],
+    "group": false,
+    "en": [
+      "Table olives"
+    ],
+    "vi": [
+      "ô liu ăn quả"
+    ]
+  },
+  "0161040": {
+    "xml_names": [
+      "Kumquats"
+    ],
+    "group": false,
+    "en": [
+      "Kumquats",
+      "kumquat"
+    ],
+    "vi": [
+      "quất",
+      "tắc"
+    ]
+  },
+  "0161050": {
+    "xml_names": [
+      "Carambolas"
+    ],
+    "group": false,
+    "en": [
+      "Carambolas",
+      "star fruit",
+      "carambola"
+    ],
+    "vi": [
+      "khế"
+    ]
+  },
+  "0161060": {
+    "xml_names": [
+      "Kaki/Japanese persimmons"
+    ],
+    "group": false,
+    "en": [
+      "Kaki/Japanese persimmons",
+      "persimmon",
+      "kaki"
+    ],
+    "vi": [
+      "hồng Nhật"
+    ]
+  },
+  "0161070": {
+    "xml_names": [
+      "Jambuls/jambolans"
+    ],
+    "group": false,
+    "en": [
+      "Jambuls/jambolans",
+      "jambolan",
+      "java plum"
+    ],
+    "vi": [
+      "trâm"
+    ]
+  },
+  "0161990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0162000": {
+    "xml_names": [
+      "(b) inedible peel, small"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0162010": {
+    "xml_names": [
+      "Kiwi fruits (green, red, yellow)"
+    ],
+    "group": false,
+    "en": [
+      "Kiwi fruits (green, red, yellow)",
+      "kiwifruit"
+    ],
+    "vi": [
+      "kiwi"
+    ]
+  },
+  "0162020": {
+    "xml_names": [
+      "Litchis/lychees"
+    ],
+    "group": false,
+    "en": [
+      "Litchis/lychees",
+      "lychee",
+      "litchi"
+    ],
+    "vi": [
+      "vải"
+    ]
+  },
+  "0162030": {
+    "xml_names": [
+      "Passionfruits/maracujas"
+    ],
+    "group": false,
+    "en": [
+      "Passionfruits/maracujas",
+      "passion fruit",
+      "passionfruit",
+      "maracuja"
+    ],
+    "vi": [
+      "chanh dây",
+      "chanh leo"
+    ]
+  },
+  "0162040": {
+    "xml_names": [
+      "Prickly pears/cactus fruits"
+    ],
+    "group": false,
+    "en": [
+      "Prickly pears/cactus fruits",
+      "dragon fruit",
+      "pitahaya",
+      "pitaya",
+      "prickly pear"
+    ],
+    "vi": [
+      "thanh long",
+      "lê gai"
+    ]
+  },
+  "0162050": {
+    "xml_names": [
+      "Star apples/cainitos"
+    ],
+    "group": false,
+    "en": [
+      "Star apples/cainitos",
+      "star apple",
+      "caimito"
+    ],
+    "vi": [
+      "vú sữa"
+    ]
+  },
+  "0162060": {
+    "xml_names": [
+      "American persimmons/Virginia kaki"
+    ],
+    "group": false,
+    "en": [
+      "American persimmons/Virginia kaki",
+      "American persimmon"
+    ],
+    "vi": [
+      "hồng Mỹ"
+    ]
+  },
+  "0162990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0163000": {
+    "xml_names": [
+      "(c) inedible peel, large"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0163010": {
+    "xml_names": [
+      "Avocados"
+    ],
+    "group": false,
+    "en": [
+      "Avocados"
+    ],
+    "vi": [
+      "bơ"
+    ]
+  },
+  "0163020": {
+    "xml_names": [
+      "Bananas"
+    ],
+    "group": false,
+    "en": [
+      "Bananas"
+    ],
+    "vi": [
+      "chuối"
+    ]
+  },
+  "0163030": {
+    "xml_names": [
+      "Mangoes"
+    ],
+    "group": false,
+    "en": [
+      "Mangoes",
+      "mango"
+    ],
+    "vi": [
+      "xoài"
+    ]
+  },
+  "0163040": {
+    "xml_names": [
+      "Papayas"
+    ],
+    "group": false,
+    "en": [
+      "Papayas"
+    ],
+    "vi": [
+      "đu đủ"
+    ]
+  },
+  "0163050": {
+    "xml_names": [
+      "Granate apples/pomegranates"
+    ],
+    "group": false,
+    "en": [
+      "Granate apples/pomegranates",
+      "pomegranate"
+    ],
+    "vi": [
+      "lựu"
+    ]
+  },
+  "0163060": {
+    "xml_names": [
+      "Cherimoyas"
+    ],
+    "group": false,
+    "en": [
+      "Cherimoyas",
+      "cherimoya"
+    ],
+    "vi": [
+      "na",
+      "mãng cầu ta"
+    ]
+  },
+  "0163070": {
+    "xml_names": [
+      "Guavas"
+    ],
+    "group": false,
+    "en": [
+      "Guavas"
+    ],
+    "vi": [
+      "ổi"
+    ]
+  },
+  "0163080": {
+    "xml_names": [
+      "Pineapples"
+    ],
+    "group": false,
+    "en": [
+      "Pineapples"
+    ],
+    "vi": [
+      "dứa",
+      "khóm",
+      "thơm"
+    ]
+  },
+  "0163090": {
+    "xml_names": [
+      "Breadfruits"
+    ],
+    "group": false,
+    "en": [
+      "Breadfruits",
+      "breadfruit"
+    ],
+    "vi": [
+      "sa kê"
+    ]
+  },
+  "0163100": {
+    "xml_names": [
+      "Durians"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0163110": {
+    "xml_names": [
+      "Soursops/guanabanas"
+    ],
+    "group": false,
+    "en": [
+      "Soursops/guanabanas",
+      "soursop",
+      "guanabana"
+    ],
+    "vi": [
+      "mãng cầu xiêm"
+    ]
+  },
+  "0163990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0200000": {
+    "xml_names": [
+      "VEGETABLES, FRESH or FROZEN"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0210000": {
+    "xml_names": [
+      "Root and tuber vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0211000": {
+    "xml_names": [
+      "(a) potatoes"
+    ],
+    "group": false,
+    "en": [
+      "(a) potatoes"
+    ],
+    "vi": [
+      "khoai tây"
+    ]
+  },
+  "0212000": {
+    "xml_names": [
+      "(b) tropical root and tuber vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0212010": {
+    "xml_names": [
+      "Cassava roots/manioc"
+    ],
+    "group": false,
+    "en": [
+      "Cassava roots/manioc",
+      "cassava",
+      "manioc",
+      "yucca"
+    ],
+    "vi": [
+      "sắn",
+      "khoai mì"
+    ]
+  },
+  "0212020": {
+    "xml_names": [
+      "Sweet potatoes"
+    ],
+    "group": false,
+    "en": [
+      "Sweet potatoes"
+    ],
+    "vi": [
+      "khoai lang"
+    ]
+  },
+  "0212030": {
+    "xml_names": [
+      "Yams"
+    ],
+    "group": false,
+    "en": [
+      "Yams"
+    ],
+    "vi": [
+      "khoai mỡ"
+    ]
+  },
+  "0212040": {
+    "xml_names": [
+      "Arrowroots"
+    ],
+    "group": false,
+    "en": [
+      "Arrowroots"
+    ],
+    "vi": [
+      "dong riềng"
+    ]
+  },
+  "0212990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0213000": {
+    "xml_names": [
+      "(c) other root and tuber vegetables except sugar beets"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0213010": {
+    "xml_names": [
+      "Beetroots"
+    ],
+    "group": false,
+    "en": [
+      "Beetroots"
+    ],
+    "vi": [
+      "củ dền"
+    ]
+  },
+  "0213020": {
+    "xml_names": [
+      "Carrots"
+    ],
+    "group": false,
+    "en": [
+      "Carrots"
+    ],
+    "vi": [
+      "cà rốt"
+    ]
+  },
+  "0213030": {
+    "xml_names": [
+      "Celeriacs/turnip rooted celeries"
+    ],
+    "group": false,
+    "en": [
+      "Celeriacs/turnip rooted celeries",
+      "celeriac"
+    ],
+    "vi": [
+      "cần tây củ"
+    ]
+  },
+  "0213040": {
+    "xml_names": [
+      "Horseradishes"
+    ],
+    "group": false,
+    "en": [
+      "Horseradishes",
+      "horseradish root"
+    ],
+    "vi": [
+      "cải ngựa củ"
+    ]
+  },
+  "0213050": {
+    "xml_names": [
+      "Jerusalem artichokes"
+    ],
+    "group": false,
+    "en": [
+      "Jerusalem artichokes",
+      "Jerusalem artichoke"
+    ],
+    "vi": [
+      "cúc vu"
+    ]
+  },
+  "0213060": {
+    "xml_names": [
+      "Parsnips"
+    ],
+    "group": false,
+    "en": [
+      "Parsnips"
+    ],
+    "vi": [
+      "rau mùi tây củ"
+    ]
+  },
+  "0213070": {
+    "xml_names": [
+      "Parsley roots/Hamburg roots parsley"
+    ],
+    "group": false,
+    "en": [
+      "Parsley roots/Hamburg roots parsley",
+      "parsley root"
+    ],
+    "vi": [
+      "rễ mùi tây"
+    ]
+  },
+  "0213080": {
+    "xml_names": [
+      "Radishes"
+    ],
+    "group": false,
+    "en": [
+      "Radishes"
+    ],
+    "vi": [
+      "củ cải"
+    ]
+  },
+  "0213090": {
+    "xml_names": [
+      "Salsifies"
+    ],
+    "group": false,
+    "en": [
+      "Salsifies"
+    ],
+    "vi": [
+      "salsify"
+    ]
+  },
+  "0213100": {
+    "xml_names": [
+      "Swedes/rutabagas"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0213110": {
+    "xml_names": [
+      "Turnips"
+    ],
+    "group": false,
+    "en": [
+      "Turnips"
+    ],
+    "vi": [
+      "củ cải turnip"
+    ]
+  },
+  "0213990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0220000": {
+    "xml_names": [
+      "Bulb vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0220010": {
+    "xml_names": [
+      "Garlic"
+    ],
+    "group": false,
+    "en": [
+      "Garlic"
+    ],
+    "vi": [
+      "tỏi"
+    ]
+  },
+  "0220020": {
+    "xml_names": [
+      "Onions"
+    ],
+    "group": false,
+    "en": [
+      "Onions"
+    ],
+    "vi": [
+      "hành tây"
+    ]
+  },
+  "0220030": {
+    "xml_names": [
+      "Shallots"
+    ],
+    "group": false,
+    "en": [
+      "Shallots"
+    ],
+    "vi": [
+      "hành tím"
+    ]
+  },
+  "0220040": {
+    "xml_names": [
+      "Spring onions/green onions and Welsh onions"
+    ],
+    "group": false,
+    "en": [
+      "Spring onions/green onions and Welsh onions",
+      "scallion",
+      "green onion",
+      "spring onion"
+    ],
+    "vi": [
+      "hành lá"
+    ]
+  },
+  "0220990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0230000": {
+    "xml_names": [
+      "Fruiting vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0231000": {
+    "xml_names": [
+      "(a) Solanaceae and Malvaceae"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0231010": {
+    "xml_names": [
+      "Tomatoes"
+    ],
+    "group": false,
+    "en": [
+      "Tomatoes"
+    ],
+    "vi": [
+      "cà chua"
+    ]
+  },
+  "0231020": {
+    "xml_names": [
+      "Sweet peppers/bell peppers"
+    ],
+    "group": false,
+    "en": [
+      "Sweet peppers/bell peppers",
+      "bell pepper",
+      "sweet pepper"
+    ],
+    "vi": [
+      "ớt chuông"
+    ]
+  },
+  "0231030": {
+    "xml_names": [
+      "Aubergines/eggplants"
+    ],
+    "group": false,
+    "en": [
+      "Aubergines/eggplants",
+      "eggplant",
+      "aubergine"
+    ],
+    "vi": [
+      "cà tím"
+    ]
+  },
+  "0231040": {
+    "xml_names": [
+      "Okra/lady's fingers"
+    ],
+    "group": false,
+    "en": [
+      "Okra/lady's fingers",
+      "okra",
+      "lady's fingers"
+    ],
+    "vi": [
+      "đậu bắp"
+    ]
+  },
+  "0231990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0232000": {
+    "xml_names": [
+      "(b) cucurbits with edible peel"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0232010": {
+    "xml_names": [
+      "Cucumbers"
+    ],
+    "group": false,
+    "en": [
+      "Cucumbers"
+    ],
+    "vi": [
+      "dưa chuột"
+    ]
+  },
+  "0232020": {
+    "xml_names": [
+      "Gherkins"
+    ],
+    "group": false,
+    "en": [
+      "Gherkins"
+    ],
+    "vi": [
+      "dưa chuột bao tử"
+    ]
+  },
+  "0232030": {
+    "xml_names": [
+      "Courgettes"
+    ],
+    "group": false,
+    "en": [
+      "Courgettes",
+      "zucchini",
+      "courgette"
+    ],
+    "vi": [
+      "bí ngòi"
+    ]
+  },
+  "0232990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0233000": {
+    "xml_names": [
+      "(c) cucurbits with inedible peel"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0233010": {
+    "xml_names": [
+      "Melons"
+    ],
+    "group": false,
+    "en": [
+      "Melons"
+    ],
+    "vi": [
+      "dưa"
+    ]
+  },
+  "0233020": {
+    "xml_names": [
+      "Pumpkins"
+    ],
+    "group": false,
+    "en": [
+      "Pumpkins"
+    ],
+    "vi": [
+      "bí đỏ"
+    ]
+  },
+  "0233030": {
+    "xml_names": [
+      "Watermelons"
+    ],
+    "group": false,
+    "en": [
+      "Watermelons"
+    ],
+    "vi": [
+      "dưa hấu"
+    ]
+  },
+  "0233990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0234000": {
+    "xml_names": [
+      "(d) sweet corn"
+    ],
+    "group": false,
+    "en": [
+      "(d) sweet corn",
+      "sweet corn",
+      "sweetcorn",
+      "baby corn"
+    ],
+    "vi": [
+      "bắp ngọt",
+      "ngô ngọt"
+    ]
+  },
+  "0239000": {
+    "xml_names": [
+      "(e) other fruiting vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0240000": {
+    "xml_names": [
+      "Brassica vegetables(excluding brassica roots and brassica baby leaf crops)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0241000": {
+    "xml_names": [
+      "(a) flowering brassica"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0241010": {
+    "xml_names": [
+      "Broccoli"
+    ],
+    "group": false,
+    "en": [
+      "Broccoli"
+    ],
+    "vi": [
+      "bông cải xanh",
+      "súp lơ xanh"
+    ]
+  },
+  "0241020": {
+    "xml_names": [
+      "Cauliflowers"
+    ],
+    "group": false,
+    "en": [
+      "Cauliflowers"
+    ],
+    "vi": [
+      "súp lơ trắng",
+      "bông cải trắng"
+    ]
+  },
+  "0241990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0242000": {
+    "xml_names": [
+      "(b) head brassica"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0242010": {
+    "xml_names": [
+      "Brussels sprouts"
+    ],
+    "group": false,
+    "en": [
+      "Brussels sprouts"
+    ],
+    "vi": [
+      "bắp cải Brussels"
+    ]
+  },
+  "0242020": {
+    "xml_names": [
+      "Head cabbages"
+    ],
+    "group": false,
+    "en": [
+      "Head cabbages"
+    ],
+    "vi": [
+      "bắp cải"
+    ]
+  },
+  "0242990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0243000": {
+    "xml_names": [
+      "(c) leafy brassica"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0243010": {
+    "xml_names": [
+      "Chinese cabbages/pe-tsai"
+    ],
+    "group": false,
+    "en": [
+      "Chinese cabbages/pe-tsai",
+      "Chinese cabbage"
+    ],
+    "vi": [
+      "cải thảo"
+    ]
+  },
+  "0243020": {
+    "xml_names": [
+      "Kales"
+    ],
+    "group": false,
+    "en": [
+      "Kales"
+    ],
+    "vi": [
+      "cải xoăn"
+    ]
+  },
+  "0243990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0244000": {
+    "xml_names": [
+      "(d) kohlrabies"
+    ],
+    "group": false,
+    "en": [
+      "(d) kohlrabies"
+    ],
+    "vi": [
+      "su hào"
+    ]
+  },
+  "0250000": {
+    "xml_names": [
+      "Leaf vegetables, herbs and edible flowers"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0251000": {
+    "xml_names": [
+      "(a) lettuces and salad plants"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0251010": {
+    "xml_names": [
+      "Lamb's lettuces/corn salads"
+    ],
+    "group": false,
+    "en": [
+      "Lamb's lettuces/corn salads"
+    ],
+    "vi": [
+      "rau xà lách cừu"
+    ]
+  },
+  "0251020": {
+    "xml_names": [
+      "Lettuces"
+    ],
+    "group": false,
+    "en": [
+      "Lettuces"
+    ],
+    "vi": [
+      "xà lách"
+    ]
+  },
+  "0251030": {
+    "xml_names": [
+      "Escaroles/broad-leaved endives"
+    ],
+    "group": false,
+    "en": [
+      "Escaroles/broad-leaved endives"
+    ],
+    "vi": [
+      "rau diếp xoăn"
+    ]
+  },
+  "0251040": {
+    "xml_names": [
+      "Cresses and other sprouts and shoots"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0251050": {
+    "xml_names": [
+      "Land cresses"
+    ],
+    "group": false,
+    "en": [
+      "Land cresses"
+    ],
+    "vi": [
+      "cải xoong cạn"
+    ]
+  },
+  "0251060": {
+    "xml_names": [
+      "Roman rocket/rucola"
+    ],
+    "group": false,
+    "en": [
+      "Roman rocket/rucola",
+      "rocket",
+      "arugula",
+      "rucola"
+    ],
+    "vi": [
+      "cải rocket"
+    ]
+  },
+  "0251070": {
+    "xml_names": [
+      "Red mustards"
+    ],
+    "group": false,
+    "en": [
+      "Red mustards"
+    ],
+    "vi": [
+      "cải mù tạt đỏ"
+    ]
+  },
+  "0251080": {
+    "xml_names": [
+      "Baby leaf crops (including brassica species)"
+    ],
+    "group": false,
+    "en": [
+      "Baby leaf crops (including brassica species)"
+    ],
+    "vi": [
+      "rau non"
+    ]
+  },
+  "0251990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0252000": {
+    "xml_names": [
+      "(b) spinaches and similar leaves"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0252010": {
+    "xml_names": [
+      "Spinaches"
+    ],
+    "group": false,
+    "en": [
+      "Spinaches"
+    ],
+    "vi": [
+      "cải bó xôi"
+    ]
+  },
+  "0252020": {
+    "xml_names": [
+      "Purslanes"
+    ],
+    "group": false,
+    "en": [
+      "Purslanes"
+    ],
+    "vi": [
+      "rau sam"
+    ]
+  },
+  "0252030": {
+    "xml_names": [
+      "Chards/beet leaves"
+    ],
+    "group": false,
+    "en": [
+      "Chards/beet leaves",
+      "chard",
+      "beet leaves"
+    ],
+    "vi": [
+      "rau cải cầu vồng"
+    ]
+  },
+  "0252990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0253000": {
+    "xml_names": [
+      "(c) grape leaves and similar species"
+    ],
+    "group": false,
+    "en": [
+      "(c) grape leaves and similar species"
+    ],
+    "vi": [
+      "lá nho"
+    ]
+  },
+  "0254000": {
+    "xml_names": [
+      "(d) watercresses"
+    ],
+    "group": false,
+    "en": [
+      "(d) watercresses"
+    ],
+    "vi": [
+      "cải xoong"
+    ]
+  },
+  "0255000": {
+    "xml_names": [
+      "(e) witloofs/Belgian endives"
+    ],
+    "group": false,
+    "en": [
+      "(e) witloofs/Belgian endives",
+      "Belgian endive",
+      "witloof"
+    ],
+    "vi": [
+      "rau diếp xoăn Bỉ"
+    ]
+  },
+  "0256000": {
+    "xml_names": [
+      "(f) herbs and edible flowers"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0256010": {
+    "xml_names": [
+      "Chervil"
+    ],
+    "group": false,
+    "en": [
+      "Chervil"
+    ],
+    "vi": [
+      "rau chervil"
+    ]
+  },
+  "0256020": {
+    "xml_names": [
+      "Chives"
+    ],
+    "group": false,
+    "en": [
+      "Chives"
+    ],
+    "vi": [
+      "hẹ"
+    ]
+  },
+  "0256030": {
+    "xml_names": [
+      "Celery leaves"
+    ],
+    "group": false,
+    "en": [
+      "Celery leaves"
+    ],
+    "vi": [
+      "lá cần tây"
+    ]
+  },
+  "0256040": {
+    "xml_names": [
+      "Parsley"
+    ],
+    "group": false,
+    "en": [
+      "Parsley"
+    ],
+    "vi": [
+      "mùi tây"
+    ]
+  },
+  "0256050": {
+    "xml_names": [
+      "Sage"
+    ],
+    "group": false,
+    "en": [
+      "Sage"
+    ],
+    "vi": [
+      "xô thơm"
+    ]
+  },
+  "0256060": {
+    "xml_names": [
+      "Rosemary"
+    ],
+    "group": false,
+    "en": [
+      "Rosemary"
+    ],
+    "vi": [
+      "hương thảo"
+    ]
+  },
+  "0256070": {
+    "xml_names": [
+      "Thyme"
+    ],
+    "group": false,
+    "en": [
+      "Thyme"
+    ],
+    "vi": [
+      "cỏ xạ hương"
+    ]
+  },
+  "0256080": {
+    "xml_names": [
+      "Basil and edible flowers"
+    ],
+    "group": false,
+    "en": [
+      "Basil and edible flowers"
+    ],
+    "vi": [
+      "húng quế"
+    ]
+  },
+  "0256090": {
+    "xml_names": [
+      "Laurel/bay leaves"
+    ],
+    "group": false,
+    "en": [
+      "Laurel/bay leaves",
+      "bay leaf"
+    ],
+    "vi": [
+      "lá nguyệt quế"
+    ]
+  },
+  "0256100": {
+    "xml_names": [
+      "Tarragon"
+    ],
+    "group": false,
+    "en": [
+      "Tarragon"
+    ],
+    "vi": [
+      "ngải giấm"
+    ]
+  },
+  "0256990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0260000": {
+    "xml_names": [
+      "Legume vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0260010": {
+    "xml_names": [
+      "Beans (with pods)"
+    ],
+    "group": false,
+    "en": [
+      "Beans (with pods)",
+      "green beans",
+      "snap beans"
+    ],
+    "vi": [
+      "đậu ăn quả",
+      "đậu nành rau"
+    ]
+  },
+  "0260020": {
+    "xml_names": [
+      "Beans (without pods)"
+    ],
+    "group": false,
+    "en": [
+      "Beans (without pods)"
+    ],
+    "vi": [
+      "đậu tách vỏ"
+    ]
+  },
+  "0260030": {
+    "xml_names": [
+      "Peas (with pods)"
+    ],
+    "group": false,
+    "en": [
+      "Peas (with pods)",
+      "snow peas"
+    ],
+    "vi": [
+      "đậu Hà Lan nguyên quả"
+    ]
+  },
+  "0260040": {
+    "xml_names": [
+      "Peas (without pods)"
+    ],
+    "group": false,
+    "en": [
+      "Peas (without pods)"
+    ],
+    "vi": [
+      "đậu Hà Lan tươi"
+    ]
+  },
+  "0260050": {
+    "xml_names": [
+      "Lentils"
+    ],
+    "group": false,
+    "en": [
+      "Lentils"
+    ],
+    "vi": [
+      "đậu lăng tươi"
+    ]
+  },
+  "0260990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0270000": {
+    "xml_names": [
+      "Stem vegetables"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0270010": {
+    "xml_names": [
+      "Asparagus"
+    ],
+    "group": false,
+    "en": [
+      "Asparagus"
+    ],
+    "vi": [
+      "măng tây"
+    ]
+  },
+  "0270020": {
+    "xml_names": [
+      "Cardoons"
+    ],
+    "group": false,
+    "en": [
+      "Cardoons"
+    ],
+    "vi": [
+      "cardoon"
+    ]
+  },
+  "0270030": {
+    "xml_names": [
+      "Celeries"
+    ],
+    "group": false,
+    "en": [
+      "Celeries",
+      "celery"
+    ],
+    "vi": [
+      "cần tây"
+    ]
+  },
+  "0270040": {
+    "xml_names": [
+      "Florence fennels"
+    ],
+    "group": false,
+    "en": [
+      "Florence fennels",
+      "Florence fennel"
+    ],
+    "vi": [
+      "tiểu hồi Florence"
+    ]
+  },
+  "0270050": {
+    "xml_names": [
+      "Globe artichokes"
+    ],
+    "group": false,
+    "en": [
+      "Globe artichokes"
+    ],
+    "vi": [
+      "atisô"
+    ]
+  },
+  "0270060": {
+    "xml_names": [
+      "Leeks"
+    ],
+    "group": false,
+    "en": [
+      "Leeks"
+    ],
+    "vi": [
+      "tỏi tây"
+    ]
+  },
+  "0270070": {
+    "xml_names": [
+      "Rhubarbs"
+    ],
+    "group": false,
+    "en": [
+      "Rhubarbs"
+    ],
+    "vi": [
+      "đại hoàng"
+    ]
+  },
+  "0270080": {
+    "xml_names": [
+      "Bamboo shoots"
+    ],
+    "group": false,
+    "en": [
+      "Bamboo shoots"
+    ],
+    "vi": [
+      "măng"
+    ]
+  },
+  "0270090": {
+    "xml_names": [
+      "Palm hearts"
+    ],
+    "group": false,
+    "en": [
+      "Palm hearts"
+    ],
+    "vi": [
+      "củ hũ dừa"
+    ]
+  },
+  "0270990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0280000": {
+    "xml_names": [
+      "Fungi, mosses and lichens"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0280010": {
+    "xml_names": [
+      "Cultivated fungi"
+    ],
+    "group": false,
+    "en": [
+      "Cultivated fungi"
+    ],
+    "vi": [
+      "nấm trồng"
+    ]
+  },
+  "0280020": {
+    "xml_names": [
+      "Wild fungi"
+    ],
+    "group": false,
+    "en": [
+      "Wild fungi"
+    ],
+    "vi": [
+      "nấm hoang dã"
+    ]
+  },
+  "0280990": {
+    "xml_names": [
+      "Mosses and lichens"
+    ],
+    "group": false,
+    "en": [
+      "Mosses and lichens"
+    ],
+    "vi": [
+      "rêu và địa y"
+    ]
+  },
+  "0290000": {
+    "xml_names": [
+      "Algae and prokaryotes organisms"
+    ],
+    "group": false,
+    "en": [
+      "Algae and prokaryotes organisms"
+    ],
+    "vi": [
+      "tảo"
+    ]
+  },
+  "0300000": {
+    "xml_names": [
+      "PULSES"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0300010": {
+    "xml_names": [
+      "Beans"
+    ],
+    "group": false,
+    "en": [
+      "Beans",
+      "dry beans"
+    ],
+    "vi": [
+      "đậu khô"
+    ]
+  },
+  "0300020": {
+    "xml_names": [
+      "Lentils"
+    ],
+    "group": false,
+    "en": [
+      "Lentils",
+      "dry lentils"
+    ],
+    "vi": [
+      "đậu lăng"
+    ]
+  },
+  "0300030": {
+    "xml_names": [
+      "Peas"
+    ],
+    "group": false,
+    "en": [
+      "Peas",
+      "dry peas"
+    ],
+    "vi": [
+      "đậu Hà Lan khô"
+    ]
+  },
+  "0300040": {
+    "xml_names": [
+      "Lupins/lupini beans"
+    ],
+    "group": false,
+    "en": [
+      "Lupins/lupini beans"
+    ],
+    "vi": [
+      "đậu lupin"
+    ]
+  },
+  "0300990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0400000": {
+    "xml_names": [
+      "OILSEEDS AND OIL FRUITS"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0401000": {
+    "xml_names": [
+      "Oilseeds"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0401010": {
+    "xml_names": [
+      "Linseeds"
+    ],
+    "group": false,
+    "en": [
+      "Linseeds"
+    ],
+    "vi": [
+      "hạt lanh"
+    ]
+  },
+  "0401020": {
+    "xml_names": [
+      "Peanuts/groundnuts"
+    ],
+    "group": false,
+    "en": [
+      "Peanuts/groundnuts",
+      "peanut",
+      "groundnut"
+    ],
+    "vi": [
+      "lạc",
+      "đậu phộng"
+    ]
+  },
+  "0401030": {
+    "xml_names": [
+      "Poppy seeds"
+    ],
+    "group": false,
+    "en": [
+      "Poppy seeds"
+    ],
+    "vi": [
+      "hạt anh túc"
+    ]
+  },
+  "0401040": {
+    "xml_names": [
+      "Sesame seeds"
+    ],
+    "group": false,
+    "en": [
+      "Sesame seeds"
+    ],
+    "vi": [
+      "hạt mè",
+      "vừng"
+    ]
+  },
+  "0401050": {
+    "xml_names": [
+      "Sunflower seeds"
+    ],
+    "group": false,
+    "en": [
+      "Sunflower seeds"
+    ],
+    "vi": [
+      "hạt hướng dương"
+    ]
+  },
+  "0401060": {
+    "xml_names": [
+      "Rapeseeds/canola seeds"
+    ],
+    "group": false,
+    "en": [
+      "Rapeseeds/canola seeds",
+      "rapeseed",
+      "canola seed"
+    ],
+    "vi": [
+      "hạt cải dầu"
+    ]
+  },
+  "0401070": {
+    "xml_names": [
+      "Soyabeans"
+    ],
+    "group": false,
+    "en": [
+      "Soyabeans",
+      "soybean",
+      "soya bean",
+      "soy bean",
+      "soyabean"
+    ],
+    "vi": [
+      "đậu nành",
+      "đậu tương"
+    ]
+  },
+  "0401080": {
+    "xml_names": [
+      "Mustard seeds"
+    ],
+    "group": false,
+    "en": [
+      "Mustard seeds"
+    ],
+    "vi": [
+      "hạt mù tạt"
+    ]
+  },
+  "0401090": {
+    "xml_names": [
+      "Cotton seeds"
+    ],
+    "group": false,
+    "en": [
+      "Cotton seeds"
+    ],
+    "vi": [
+      "hạt bông"
+    ]
+  },
+  "0401100": {
+    "xml_names": [
+      "Pumpkin seeds"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0401110": {
+    "xml_names": [
+      "Safflower seeds"
+    ],
+    "group": false,
+    "en": [
+      "Safflower seeds"
+    ],
+    "vi": [
+      "hạt rum"
+    ]
+  },
+  "0401120": {
+    "xml_names": [
+      "Borage seeds"
+    ],
+    "group": false,
+    "en": [
+      "Borage seeds"
+    ],
+    "vi": [
+      "hạt lưu ly"
+    ]
+  },
+  "0401130": {
+    "xml_names": [
+      "Gold of pleasure seeds"
+    ],
+    "group": false,
+    "en": [
+      "Gold of pleasure seeds"
+    ],
+    "vi": [
+      "hạt gold of pleasure"
+    ]
+  },
+  "0401140": {
+    "xml_names": [
+      "Hemp seeds"
+    ],
+    "group": false,
+    "en": [
+      "Hemp seeds"
+    ],
+    "vi": [
+      "hạt gai dầu"
+    ]
+  },
+  "0401150": {
+    "xml_names": [
+      "Castor beans"
+    ],
+    "group": false,
+    "en": [
+      "Castor beans"
+    ],
+    "vi": [
+      "hạt thầu dầu"
+    ]
+  },
+  "0401990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0402000": {
+    "xml_names": [
+      "Oil fruits"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0402010": {
+    "xml_names": [
+      "Olives for oil production"
+    ],
+    "group": false,
+    "en": [
+      "Olives for oil production"
+    ],
+    "vi": [
+      "ô liu ép dầu"
+    ]
+  },
+  "0402020": {
+    "xml_names": [
+      "Oil palms kernels"
+    ],
+    "group": false,
+    "en": [
+      "Oil palms kernels"
+    ],
+    "vi": [
+      "nhân cọ dầu"
+    ]
+  },
+  "0402030": {
+    "xml_names": [
+      "Oil palms fruits"
+    ],
+    "group": false,
+    "en": [
+      "Oil palms fruits"
+    ],
+    "vi": [
+      "quả cọ dầu"
+    ]
+  },
+  "0402040": {
+    "xml_names": [
+      "Kapok"
+    ],
+    "group": false,
+    "en": [
+      "Kapok"
+    ],
+    "vi": [
+      "bông gòn"
+    ]
+  },
+  "0402990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0500000": {
+    "xml_names": [
+      "CEREALS"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0500010": {
+    "xml_names": [
+      "Barley"
+    ],
+    "group": false,
+    "en": [
+      "Barley"
+    ],
+    "vi": [
+      "đại mạch"
+    ]
+  },
+  "0500020": {
+    "xml_names": [
+      "Buckwheat and other pseudocereals"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0500030": {
+    "xml_names": [
+      "Maize/corn"
+    ],
+    "group": false,
+    "en": [
+      "Maize/corn",
+      "maize",
+      "corn"
+    ],
+    "vi": [
+      "ngô",
+      "bắp"
+    ]
+  },
+  "0500040": {
+    "xml_names": [
+      "Common millet/proso millet"
+    ],
+    "group": false,
+    "en": [
+      "Common millet/proso millet",
+      "proso millet"
+    ],
+    "vi": [
+      "kê"
+    ]
+  },
+  "0500050": {
+    "xml_names": [
+      "Oat"
+    ],
+    "group": false,
+    "en": [
+      "Oat"
+    ],
+    "vi": [
+      "yến mạch"
+    ]
+  },
+  "0500060": {
+    "xml_names": [
+      "Rice"
+    ],
+    "group": false,
+    "en": [
+      "Rice"
+    ],
+    "vi": [
+      "gạo"
+    ]
+  },
+  "0500070": {
+    "xml_names": [
+      "Rye"
+    ],
+    "group": false,
+    "en": [
+      "Rye"
+    ],
+    "vi": [
+      "lúa mạch đen"
+    ]
+  },
+  "0500080": {
+    "xml_names": [
+      "Sorghum"
+    ],
+    "group": false,
+    "en": [
+      "Sorghum"
+    ],
+    "vi": [
+      "cao lương"
+    ]
+  },
+  "0500090": {
+    "xml_names": [
+      "Wheat"
+    ],
+    "group": false,
+    "en": [
+      "Wheat"
+    ],
+    "vi": [
+      "lúa mì"
+    ]
+  },
+  "0500990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0600000": {
+    "xml_names": [
+      "TEAS, COFFEE, HERBAL INFUSIONS, COCOA AND CAROBS"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0610000": {
+    "xml_names": [
+      "Teas"
+    ],
+    "group": false,
+    "en": [
+      "Teas"
+    ],
+    "vi": [
+      "trà"
+    ]
+  },
+  "0620000": {
+    "xml_names": [
+      "Coffee beans"
+    ],
+    "group": false,
+    "en": [
+      "Coffee beans"
+    ],
+    "vi": [
+      "hạt cà phê"
+    ]
+  },
+  "0630000": {
+    "xml_names": [
+      "Herbal infusions from"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0631000": {
+    "xml_names": [
+      "(a) flowers"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0631010": {
+    "xml_names": [
+      "Chamomile"
+    ],
+    "group": false,
+    "en": [
+      "Chamomile"
+    ],
+    "vi": [
+      "cúc La Mã"
+    ]
+  },
+  "0631020": {
+    "xml_names": [
+      "Hibiscus/roselle"
+    ],
+    "group": false,
+    "en": [
+      "Hibiscus/roselle"
+    ],
+    "vi": [
+      "bụp giấm"
+    ]
+  },
+  "0631030": {
+    "xml_names": [
+      "Rose"
+    ],
+    "group": false,
+    "en": [
+      "Rose"
+    ],
+    "vi": [
+      "hoa hồng"
+    ]
+  },
+  "0631040": {
+    "xml_names": [
+      "Jasmine"
+    ],
+    "group": false,
+    "en": [
+      "Jasmine"
+    ],
+    "vi": [
+      "hoa nhài"
+    ]
+  },
+  "0631050": {
+    "xml_names": [
+      "Lime/linden"
+    ],
+    "group": false,
+    "en": [
+      "Lime/linden"
+    ],
+    "vi": [
+      "hoa đoạn"
+    ]
+  },
+  "0631990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0632000": {
+    "xml_names": [
+      "(b) leaves and herbs"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0632010": {
+    "xml_names": [
+      "Strawberry"
+    ],
+    "group": false,
+    "en": [
+      "Strawberry"
+    ],
+    "vi": [
+      "dâu tây"
+    ]
+  },
+  "0632020": {
+    "xml_names": [
+      "Rooibos"
+    ],
+    "group": false,
+    "en": [
+      "Rooibos"
+    ],
+    "vi": [
+      "rooibos"
+    ]
+  },
+  "0632030": {
+    "xml_names": [
+      "Mate/maté"
+    ],
+    "group": false,
+    "en": [
+      "Mate/maté"
+    ],
+    "vi": [
+      "mate"
+    ]
+  },
+  "0632990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0633000": {
+    "xml_names": [
+      "(c) roots"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0633010": {
+    "xml_names": [
+      "Valerian"
+    ],
+    "group": false,
+    "en": [
+      "Valerian"
+    ],
+    "vi": [
+      "nữ lang"
+    ]
+  },
+  "0633020": {
+    "xml_names": [
+      "Ginseng"
+    ],
+    "group": false,
+    "en": [
+      "Ginseng"
+    ],
+    "vi": [
+      "nhân sâm"
+    ]
+  },
+  "0633990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0639000": {
+    "xml_names": [
+      "(d) any other parts of the plant"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0640000": {
+    "xml_names": [
+      "Cocoa beans"
+    ],
+    "group": false,
+    "en": [
+      "Cocoa beans"
+    ],
+    "vi": [
+      "hạt ca cao"
+    ]
+  },
+  "0650000": {
+    "xml_names": [
+      "Carobs/Saint John's breads"
+    ],
+    "group": false,
+    "en": [
+      "Carobs/Saint John's breads"
+    ],
+    "vi": [
+      "carob"
+    ]
+  },
+  "0700000": {
+    "xml_names": [
+      "HOPS"
+    ],
+    "group": false,
+    "en": [
+      "HOPS"
+    ],
+    "vi": [
+      "hoa bia"
+    ]
+  },
+  "0800000": {
+    "xml_names": [
+      "SPICES"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0810000": {
+    "xml_names": [
+      "Seed spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0810010": {
+    "xml_names": [
+      "Anise/aniseed"
+    ],
+    "group": false,
+    "en": [
+      "Anise/aniseed"
+    ],
+    "vi": [
+      "hạt hồi"
+    ]
+  },
+  "0810020": {
+    "xml_names": [
+      "Black caraway/black cumin"
+    ],
+    "group": false,
+    "en": [
+      "Black caraway/black cumin"
+    ],
+    "vi": [
+      "hạt thì là đen"
+    ]
+  },
+  "0810030": {
+    "xml_names": [
+      "Celery"
+    ],
+    "group": false,
+    "en": [
+      "Celery",
+      "celery seed"
+    ],
+    "vi": [
+      "hạt cần tây"
+    ]
+  },
+  "0810040": {
+    "xml_names": [
+      "Coriander"
+    ],
+    "group": false,
+    "en": [
+      "Coriander",
+      "coriander seed"
+    ],
+    "vi": [
+      "hạt mùi"
+    ]
+  },
+  "0810050": {
+    "xml_names": [
+      "Cumin"
+    ],
+    "group": false,
+    "en": [
+      "Cumin",
+      "cumin seed"
+    ],
+    "vi": [
+      "hạt cumin"
+    ]
+  },
+  "0810060": {
+    "xml_names": [
+      "Dill"
+    ],
+    "group": false,
+    "en": [
+      "Dill",
+      "dill seed"
+    ],
+    "vi": [
+      "hạt thì là"
+    ]
+  },
+  "0810070": {
+    "xml_names": [
+      "Fennel"
+    ],
+    "group": false,
+    "en": [
+      "Fennel",
+      "fennel seed"
+    ],
+    "vi": [
+      "hạt tiểu hồi"
+    ]
+  },
+  "0810080": {
+    "xml_names": [
+      "Fenugreek"
+    ],
+    "group": false,
+    "en": [
+      "Fenugreek"
+    ],
+    "vi": [
+      "hạt cỏ cà ri"
+    ]
+  },
+  "0810090": {
+    "xml_names": [
+      "Nutmeg"
+    ],
+    "group": false,
+    "en": [
+      "Nutmeg"
+    ],
+    "vi": [
+      "nhục đậu khấu"
+    ]
+  },
+  "0810990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0820000": {
+    "xml_names": [
+      "Fruit spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0820010": {
+    "xml_names": [
+      "Allspice/pimento"
+    ],
+    "group": false,
+    "en": [
+      "Allspice/pimento"
+    ],
+    "vi": [
+      "hạt allspice"
+    ]
+  },
+  "0820020": {
+    "xml_names": [
+      "Sichuan pepper"
+    ],
+    "group": false,
+    "en": [
+      "Sichuan pepper"
+    ],
+    "vi": [
+      "hoa tiêu Tứ Xuyên"
+    ]
+  },
+  "0820030": {
+    "xml_names": [
+      "Caraway"
+    ],
+    "group": false,
+    "en": [
+      "Caraway"
+    ],
+    "vi": [
+      "hạt caraway"
+    ]
+  },
+  "0820040": {
+    "xml_names": [
+      "Cardamom"
+    ],
+    "group": false,
+    "en": [
+      "Cardamom"
+    ],
+    "vi": [
+      "bạch đậu khấu"
+    ]
+  },
+  "0820050": {
+    "xml_names": [
+      "Juniper berry"
+    ],
+    "group": false,
+    "en": [
+      "Juniper berry"
+    ],
+    "vi": [
+      "quả bách xù"
+    ]
+  },
+  "0820060": {
+    "xml_names": [
+      "Peppercorn (black, green and white)"
+    ],
+    "group": false,
+    "en": [
+      "Peppercorn (black, green and white)"
+    ],
+    "vi": [
+      "hạt tiêu"
+    ]
+  },
+  "0820070": {
+    "xml_names": [
+      "Vanilla"
+    ],
+    "group": false,
+    "en": [
+      "Vanilla"
+    ],
+    "vi": [
+      "vani"
+    ]
+  },
+  "0820080": {
+    "xml_names": [
+      "Tamarind"
+    ],
+    "group": false,
+    "en": [
+      "Tamarind"
+    ],
+    "vi": [
+      "me"
+    ]
+  },
+  "0820990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0830000": {
+    "xml_names": [
+      "Bark spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0830010": {
+    "xml_names": [
+      "Cinnamon"
+    ],
+    "group": false,
+    "en": [
+      "Cinnamon"
+    ],
+    "vi": [
+      "quế"
+    ]
+  },
+  "0830990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0840000": {
+    "xml_names": [
+      "Root and rhizome spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0840010": {
+    "xml_names": [
+      "Liquorice"
+    ],
+    "group": false,
+    "en": [
+      "Liquorice"
+    ],
+    "vi": [
+      "cam thảo"
+    ]
+  },
+  "0840020": {
+    "xml_names": [
+      "Ginger (10)"
+    ],
+    "group": false,
+    "en": [
+      "Ginger (10)"
+    ],
+    "vi": [
+      "gừng"
+    ]
+  },
+  "0840030": {
+    "xml_names": [
+      "Turmeric/curcuma"
+    ],
+    "group": false,
+    "en": [
+      "Turmeric/curcuma"
+    ],
+    "vi": [
+      "nghệ"
+    ]
+  },
+  "0840040": {
+    "xml_names": [
+      "Horseradish (11)"
+    ],
+    "group": false,
+    "en": [
+      "Horseradish (11)",
+      "horseradish spice"
+    ],
+    "vi": [
+      "cải ngựa gia vị"
+    ]
+  },
+  "0840990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0850000": {
+    "xml_names": [
+      "Bud spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0850010": {
+    "xml_names": [
+      "Cloves"
+    ],
+    "group": false,
+    "en": [
+      "Cloves"
+    ],
+    "vi": [
+      "đinh hương"
+    ]
+  },
+  "0850020": {
+    "xml_names": [
+      "Capers"
+    ],
+    "group": false,
+    "en": [
+      "Capers"
+    ],
+    "vi": [
+      "nụ bạch hoa"
+    ]
+  },
+  "0850990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0860000": {
+    "xml_names": [
+      "Flower pistil spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0860010": {
+    "xml_names": [
+      "Saffron"
+    ],
+    "group": false,
+    "en": [
+      "Saffron"
+    ],
+    "vi": [
+      "nghệ tây"
+    ]
+  },
+  "0860990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0870000": {
+    "xml_names": [
+      "Aril spices"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0870010": {
+    "xml_names": [
+      "Mace"
+    ],
+    "group": false,
+    "en": [
+      "Mace"
+    ],
+    "vi": [
+      "áo nhục đậu khấu"
+    ]
+  },
+  "0870990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0900000": {
+    "xml_names": [
+      "SUGAR PLANTS"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "0900010": {
+    "xml_names": [
+      "Sugar beet roots"
+    ],
+    "group": false,
+    "en": [
+      "Sugar beet roots"
+    ],
+    "vi": [
+      "củ cải đường"
+    ]
+  },
+  "0900020": {
+    "xml_names": [
+      "Sugar canes"
+    ],
+    "group": false,
+    "en": [
+      "Sugar canes"
+    ],
+    "vi": [
+      "mía"
+    ]
+  },
+  "0900030": {
+    "xml_names": [
+      "Chicory roots"
+    ],
+    "group": false,
+    "en": [
+      "Chicory roots"
+    ],
+    "vi": [
+      "rễ rau diếp xoăn"
+    ]
+  },
+  "0900990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1000000": {
+    "xml_names": [
+      "PRODUCTS OF ANIMAL ORIGIN -TERRESTRIAL ANIMALS"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1010000": {
+    "xml_names": [
+      "Commodities from"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1011000": {
+    "xml_names": [
+      "(a) swine"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1011010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "swine Muscle",
+      "pork Muscle"
+    ],
+    "vi": [
+      "thịt cơ lợn"
+    ]
+  },
+  "1011020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "swine Fat",
+      "pork Fat"
+    ],
+    "vi": [
+      "mỡ lợn"
+    ]
+  },
+  "1011030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "swine Liver",
+      "pork Liver"
+    ],
+    "vi": [
+      "gan lợn"
+    ]
+  },
+  "1011040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "swine Kidney",
+      "pork Kidney"
+    ],
+    "vi": [
+      "thận lợn"
+    ]
+  },
+  "1011050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1011990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1012000": {
+    "xml_names": [
+      "(b) bovine"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1012010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "bovine Muscle",
+      "cattle Muscle"
+    ],
+    "vi": [
+      "thịt cơ bò"
+    ]
+  },
+  "1012020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "bovine Fat",
+      "cattle Fat"
+    ],
+    "vi": [
+      "mỡ bò"
+    ]
+  },
+  "1012030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "bovine Liver",
+      "cattle Liver"
+    ],
+    "vi": [
+      "gan bò"
+    ]
+  },
+  "1012040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "bovine Kidney",
+      "cattle Kidney"
+    ],
+    "vi": [
+      "thận bò"
+    ]
+  },
+  "1012050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1012990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1013000": {
+    "xml_names": [
+      "(c) sheep"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1013010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "sheep Muscle",
+      "ovine Muscle"
+    ],
+    "vi": [
+      "thịt cơ cừu"
+    ]
+  },
+  "1013020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "sheep Fat",
+      "ovine Fat"
+    ],
+    "vi": [
+      "mỡ cừu"
+    ]
+  },
+  "1013030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "sheep Liver",
+      "ovine Liver"
+    ],
+    "vi": [
+      "gan cừu"
+    ]
+  },
+  "1013040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "sheep Kidney",
+      "ovine Kidney"
+    ],
+    "vi": [
+      "thận cừu"
+    ]
+  },
+  "1013050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1013990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1014000": {
+    "xml_names": [
+      "d) goat"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1014010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "goat Muscle",
+      "caprine Muscle"
+    ],
+    "vi": [
+      "thịt cơ dê"
+    ]
+  },
+  "1014020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "goat Fat",
+      "caprine Fat"
+    ],
+    "vi": [
+      "mỡ dê"
+    ]
+  },
+  "1014030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "goat Liver",
+      "caprine Liver"
+    ],
+    "vi": [
+      "gan dê"
+    ]
+  },
+  "1014040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "goat Kidney",
+      "caprine Kidney"
+    ],
+    "vi": [
+      "thận dê"
+    ]
+  },
+  "1014050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1014990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1015000": {
+    "xml_names": [
+      "(e) equine"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1015010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "equine Muscle",
+      "horse Muscle"
+    ],
+    "vi": [
+      "thịt cơ ngựa"
+    ]
+  },
+  "1015020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "equine Fat",
+      "horse Fat"
+    ],
+    "vi": [
+      "mỡ ngựa"
+    ]
+  },
+  "1015030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "equine Liver",
+      "horse Liver"
+    ],
+    "vi": [
+      "gan ngựa"
+    ]
+  },
+  "1015040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "equine Kidney",
+      "horse Kidney"
+    ],
+    "vi": [
+      "thận ngựa"
+    ]
+  },
+  "1015050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1015990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1016000": {
+    "xml_names": [
+      "(f) poultry"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1016010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "poultry Muscle",
+      "poultry Muscle"
+    ],
+    "vi": [
+      "thịt cơ gia cầm"
+    ]
+  },
+  "1016020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "poultry Fat",
+      "poultry Fat"
+    ],
+    "vi": [
+      "mỡ gia cầm"
+    ]
+  },
+  "1016030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "poultry Liver",
+      "poultry Liver"
+    ],
+    "vi": [
+      "gan gia cầm"
+    ]
+  },
+  "1016040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "poultry Kidney",
+      "poultry Kidney"
+    ],
+    "vi": [
+      "thận gia cầm"
+    ]
+  },
+  "1016050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1016990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1017000": {
+    "xml_names": [
+      "(g) other farmed terrestrial animals"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1017010": {
+    "xml_names": [
+      "Muscle"
+    ],
+    "group": false,
+    "en": [
+      "Muscle",
+      "other farmed terrestrial animals Muscle",
+      "other animals Muscle"
+    ],
+    "vi": [
+      "thịt cơ động vật nuôi khác"
+    ]
+  },
+  "1017020": {
+    "xml_names": [
+      "Fat"
+    ],
+    "group": false,
+    "en": [
+      "Fat",
+      "other farmed terrestrial animals Fat",
+      "other animals Fat"
+    ],
+    "vi": [
+      "mỡ động vật nuôi khác"
+    ]
+  },
+  "1017030": {
+    "xml_names": [
+      "Liver"
+    ],
+    "group": false,
+    "en": [
+      "Liver",
+      "other farmed terrestrial animals Liver",
+      "other animals Liver"
+    ],
+    "vi": [
+      "gan động vật nuôi khác"
+    ]
+  },
+  "1017040": {
+    "xml_names": [
+      "Kidney"
+    ],
+    "group": false,
+    "en": [
+      "Kidney",
+      "other farmed terrestrial animals Kidney",
+      "other animals Kidney"
+    ],
+    "vi": [
+      "thận động vật nuôi khác"
+    ]
+  },
+  "1017050": {
+    "xml_names": [
+      "Edible offals (other than liver and kidney)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1017990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1020000": {
+    "xml_names": [
+      "Milk"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1020010": {
+    "xml_names": [
+      "Cattle"
+    ],
+    "group": false,
+    "en": [
+      "cow milk"
+    ],
+    "vi": [
+      "sữa bò"
+    ]
+  },
+  "1020020": {
+    "xml_names": [
+      "Sheep"
+    ],
+    "group": false,
+    "en": [
+      "sheep milk"
+    ],
+    "vi": [
+      "sữa cừu"
+    ]
+  },
+  "1020030": {
+    "xml_names": [
+      "Goat"
+    ],
+    "group": false,
+    "en": [
+      "goat milk"
+    ],
+    "vi": [
+      "sữa dê"
+    ]
+  },
+  "1020040": {
+    "xml_names": [
+      "Horse"
+    ],
+    "group": false,
+    "en": [
+      "horse milk"
+    ],
+    "vi": [
+      "sữa ngựa"
+    ]
+  },
+  "1020990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1030000": {
+    "xml_names": [
+      "Birds eggs"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1030010": {
+    "xml_names": [
+      "Chicken"
+    ],
+    "group": false,
+    "en": [
+      "chicken eggs"
+    ],
+    "vi": [
+      "trứng gà"
+    ]
+  },
+  "1030020": {
+    "xml_names": [
+      "Duck"
+    ],
+    "group": false,
+    "en": [
+      "duck eggs"
+    ],
+    "vi": [
+      "trứng vịt"
+    ]
+  },
+  "1030030": {
+    "xml_names": [
+      "Geese"
+    ],
+    "group": false,
+    "en": [
+      "goose eggs"
+    ],
+    "vi": [
+      "trứng ngỗng"
+    ]
+  },
+  "1030040": {
+    "xml_names": [
+      "Quail"
+    ],
+    "group": false,
+    "en": [
+      "quail eggs"
+    ],
+    "vi": [
+      "trứng cút"
+    ]
+  },
+  "1030990": {
+    "xml_names": [
+      "Others (2)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1040000": {
+    "xml_names": [
+      "Honey and other apiculture products (7)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1050000": {
+    "xml_names": [
+      "Amphibians and Reptiles"
+    ],
+    "group": false,
+    "en": [
+      "amphibians and reptiles"
+    ],
+    "vi": [
+      "lưỡng cư và bò sát"
+    ]
+  },
+  "1060000": {
+    "xml_names": [
+      "Terrestrial invertebrate animals"
+    ],
+    "group": false,
+    "en": [
+      "terrestrial invertebrate animals"
+    ],
+    "vi": [
+      "động vật không xương sống trên cạn"
+    ]
+  },
+  "1070000": {
+    "xml_names": [
+      "Wild terrestrial vertebrate animals"
+    ],
+    "group": false,
+    "en": [
+      "wild terrestrial vertebrate animals"
+    ],
+    "vi": [
+      "động vật có xương sống hoang dã"
+    ]
+  },
+  "1100000": {
+    "xml_names": [
+      "PRODUCTS OF ANIMAL ORIGIN - FISH, FISHPRODUCTS AND ANY OTHER MARINE AND FRESHWATER FOOD PRODUCTS (8)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1200000": {
+    "xml_names": [
+      "PRODUCTS OR PART OF PRODUCTS EXCLUSIVELY USED FOR ANIMAL FEED PRODUCTION (8)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  },
+  "1300000": {
+    "xml_names": [
+      "PROCESSED FOOD PRODUCTS (9)"
+    ],
+    "group": true,
+    "en": [],
+    "vi": []
+  }
+}

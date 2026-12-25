@@ -1,6 +1,7 @@
 import glob
 import unittest
-from import_eu_xml import CommodityMatcher, group_codes, read_product_catalog, normalize_code, name_keys
+from import_eu_xml import (CommodityMatcher, group_codes, read_product_catalog, normalize_code, name_keys,
+                           EU_ANNEX_NAMES, annex_aliases)
 
 
 class RealCommodityMatchingTests(unittest.TestCase):
@@ -52,6 +53,18 @@ class RealCommodityMatchingTests(unittest.TestCase):
         self.assertEqual(matches["0260050"], (None, "unmatched"))
         self.assertEqual(matches["0300020"], (None, "unmatched"))
 
+    def test_catalog_aliases_and_accents(self):
+        matcher = CommodityMatcher(["commodity_id", "name_en", "name_vi"], [
+            dict(commodity_id=1, name_en="Dragon fruit", name_vi="Thanh long"),
+            dict(commodity_id=2, name_en="Coconut", name_vi="Dừa"),
+            dict(commodity_id=3, name_en="Pineapple", name_vi="Dứa"),
+        ])
+        self.assertEqual(matcher.match("0162040", "Prickly pears/cactus fruits"), (1, "alias"))
+        self.assertEqual(matcher.lookup_name("dứa"), {3})
+        self.assertEqual(matcher.lookup_name("dừa"), {2})
+        self.assertEqual(matcher.match(None, "Pitahaya (dragon fruit)"), (1, "name"))
+        self.assertFalse(annex_aliases("0163030", "Bananas"))
+
     def test_all_exports_catalog(self):
         paths = sorted(glob.glob("data/eu_mrl*.xml"))
         if not paths:
@@ -63,6 +76,13 @@ class RealCommodityMatchingTests(unittest.TestCase):
         self.assertIn("0100000", group_codes(catalog))
         self.assertNotIn("0163030", group_codes(catalog))
         self.assertGreater(len(catalog), 300)
+        self.assertEqual(set(catalog), set(EU_ANNEX_NAMES))
+        for code, names in catalog.items():
+            entry = EU_ANNEX_NAMES[code]
+            self.assertEqual(set(entry["xml_names"]), names)
+            if not entry["group"]:
+                self.assertTrue(entry["en"], code)
+                self.assertTrue(entry["vi"], code)
 
 
 if __name__ == "__main__":

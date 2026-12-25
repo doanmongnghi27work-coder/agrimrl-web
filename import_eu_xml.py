@@ -10,6 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from decimal import Decimal
+from pathlib import Path
 
 from db_helper import get_db_connection, make_slug
 from psycopg2 import sql
@@ -188,12 +189,12 @@ def normalize_code(value):
 
 
 def normalize_name(value):
-    text = unicodedata.normalize("NFKD", str(value or "").casefold().replace("đ", "d"))
+    text = unicodedata.normalize("NFKD", str(value or "").casefold().replace("\u0111", "d"))
     return "".join(ch for ch in text if ch.isalnum() and not unicodedata.combining(ch))
 
 
 def name_keys(value):
-    text = unicodedata.normalize("NFKD", str(value or "").casefold().replace("đ", "d"))
+    text = unicodedata.normalize("NFKD", str(value or "").casefold().replace("\u0111", "d"))
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     words = re.findall(r"[a-z0-9]+", text)
     if not words:
@@ -204,7 +205,7 @@ def name_keys(value):
     forms = set()
     if len(last) > 4 and last.endswith("ies"):
         forms.add(last[:-3] + "y")
-    if len(last) > 4 and last.endswith("oes"):
+    if len(last) > 4 and last.endswith("es"):
         forms.add(last[:-2])
     if len(last) > 3 and last.endswith("s") and not last.endswith("ss"):
         forms.add(last[:-1])
@@ -213,32 +214,37 @@ def name_keys(value):
 
 
 def product_name_forms(value):
-    # Preserve meaningful qualifiers such as with/without pods and root/leaf.
-    text = re.sub(r"^\s*\([a-z]\)\s*", "", value or "", flags=re.I)
+    # Keep qualifiers that distinguish different residue groups.
+    text = re.sub(r"^\s*\(?[a-z]\)\s*", "", value or "", flags=re.I)
     if text.strip():
         yield text.strip()
-    for part in re.split(r"/|;", text):
-        if part.strip():
-            yield part.strip()
-            if not re.search(r"\b(with|without|root|roots|leaf|leaves|seed|seeds|spice|infusion)\b", part, re.I):
-                without_parentheses = re.sub(r"\([^)]*\)", "", part).strip()
-                if without_parentheses:
-                    yield without_parentheses
+    for part in re.split(r"/|,|;", text):
+        if not part.strip():
+            continue
+        yield part.strip()
+        if not re.search(r"\b(with|without|root|roots|leaf|leaves|seed|seeds|spice|infusion)\b", part, re.I):
+            for inside in re.findall(r"\(([^)]*)\)", part):
+                if inside.strip():
+                    yield inside.strip()
+            outside = re.sub(r"\([^)]*\)", "", part).strip()
+            if outside:
+                yield outside
 
 
-# Explicit equivalences for Annex I leaves. A code denotes the whole EU
-# residue group; only include names explicitly covered by that group.
-EU_NAME_MAP = {
-    "0163030": ("mango", "xoai"),
-    "0163020": ("banana", "chuoi"),
-    "0163080": ("pineapple", "khom"),
-    "0162030": ("passion fruit", "chanh day", "maracuja"),
-    "0162040": ("dragon fruit", "pitahaya", "pitaya", "thanh long", "prickly pear"),
-    "0110040": ("lime", "chanh khong hat"),
-    "0260010": ("beans with pods",),
-    "0401070": ("soybean", "soya bean", "dau nanh"),
-    "0234000": ("sweet corn", "sweetcorn", "bap ngot"),
-}
+# The catalog records exact names from the eight exports. Group entries
+# intentionally have no aliases and cannot be matched to an individual crop.
+with (Path(__file__).resolve().parent / "data" / "eu_annex_commodity_names.json").open(
+        encoding="utf-8") as catalog_file:
+    EU_ANNEX_NAMES = json.load(catalog_file)
+
+
+def annex_aliases(code, name):
+    entry = EU_ANNEX_NAMES.get(code)
+    if not entry or entry["group"]:
+        return ()
+    if normalize_name(name) not in {normalize_name(n) for n in entry["xml_names"]}:
+        return ()
+    return tuple(entry["en"] + entry["vi"])
 
 
 # Named examples in Annex I, Regulation (EU) 2018/62. These are not
@@ -280,7 +286,8 @@ def group_codes(catalog):
     for code in codes:
         prefix = code.rstrip("0")
         names = catalog[code]
-        if any(other != code and other.startswith(prefix) for other in codes):
+        if code in ("1200000", "1300000") or any(
+                other != code and other.startswith(prefix) for other in codes):
             groups.add(code)
         elif any(re.search(r"\bothers?\b", name, re.I) for name in names):
             groups.add(code)
@@ -314,6 +321,8 @@ class CommodityMatcher:
         self.display_names = {}
         self.codes = defaultdict(set)
         self.names = defaultdict(set)
+        self.ascii_names = defaultdict(set)
+        self.accent_names = defaultdict(set)
         for row in rows:
             cid = row["commodity_id"]
             self.display_names[cid] = row.get("name_en")
@@ -325,10 +334,27 @@ class CommodityMatcher:
                 for name in alias_values(row.get(col)):
                     parts = name.split(",") if col == "aliases" else [name]
                     for part in parts:
-                        # Index the full name and its slash-separated synonyms.
-                        for form in [part] + part.split("/"):
+                        for form in product_name_forms(part):
+                            accent_key = "".join(ch for ch in unicodedata.normalize(
+                                "NFC", form.casefold()) if ch.isalnum())
+                            self.accent_names[accent_key].add(cid)
                             for key in name_keys(form):
                                 self.names[key].add(cid)
+                                if form.isascii():
+                                    self.ascii_names[key].add(cid)
+
+    def lookup_name(self, value):
+        if not value:
+            return set()
+        if value.isascii():
+            return set().union(*(self.names.get(k, set()) for k in name_keys(value)))
+        accent_key = "".join(ch for ch in unicodedata.normalize(
+            "NFC", value.casefold()) if ch.isalnum())
+        exact = self.accent_names.get(accent_key, set())
+        if exact:
+            return set(exact)
+        # An unaccented DB spelling is acceptable if it is unambiguous.
+        return set().union(*(self.ascii_names.get(k, set()) for k in name_keys(value)))
 
     def match(self, code, name):
         key = normalize_code(code)
@@ -337,19 +363,18 @@ class CommodityMatcher:
             return next(iter(ids)), "code"
         # Animal tissue names repeat under multiple species in the export.
         # Without a matching code, a bare tissue name cannot identify a crop.
-        if key and key.startswith("10") and normalize_name(name) in {
-                "muscle", "fat", "liver", "kidney", "edibleoffals"}:
-            return None, "unmatched"
+        generic_animal = bool(key and key.startswith("10") and normalize_name(name) in {
+            "muscle", "fat", "liver", "kidney", "edibleoffals", "cattle",
+            "sheep", "goat", "horse", "chicken", "duck", "geese", "quail"})
         name_ids = set()
-        for form in product_name_forms(name):
-            for name_key in name_keys(form):
-                name_ids.update(self.names.get(name_key, ()))
+        if not generic_animal:
+            for form in product_name_forms(name):
+                name_ids.update(self.lookup_name(form))
         if len(name_ids) == 1:
             return next(iter(name_ids)), "name"
         alias_ids = set()
-        for alias in EU_NAME_MAP.get(key, ()):
-            for name_key in name_keys(alias):
-                alias_ids.update(self.names.get(name_key, ()))
+        for alias in annex_aliases(key, name):
+            alias_ids.update(self.lookup_name(alias))
         if len(alias_ids) == 1:
             return next(iter(alias_ids)), "alias"
         return None, "unmatched"
@@ -359,8 +384,7 @@ class CommodityMatcher:
         for aliases in EU_MEMBER_NAMES.get(normalize_code(code), ()):
             ids = set()
             for alias in aliases:
-                for key in name_keys(alias):
-                    ids.update(self.names.get(key, ()))
+                ids.update(self.lookup_name(alias))
             if len(ids) == 1:
                 cid = next(iter(ids))
                 if cid not in targets:
