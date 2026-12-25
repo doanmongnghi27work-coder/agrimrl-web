@@ -188,21 +188,103 @@ def normalize_code(value):
 
 
 def normalize_name(value):
-    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    text = unicodedata.normalize("NFKD", str(value or "").casefold().replace("đ", "d"))
     return "".join(ch for ch in text if ch.isalnum() and not unicodedata.combining(ch))
 
 
 def name_keys(value):
-    key = normalize_name(value)
-    keys = {key} if key else set()
-    # Match common English plural forms without substring matching.
-    if len(key) > 4 and key.endswith("ies"):
-        keys.add(key[:-3] + "y")
-    if len(key) > 4 and key.endswith("es"):
-        keys.add(key[:-2])
-    if len(key) > 3 and key.endswith("s") and not key.endswith("ss"):
-        keys.add(key[:-1])
+    text = unicodedata.normalize("NFKD", str(value or "").casefold().replace("đ", "d"))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    words = re.findall(r"[a-z0-9]+", text)
+    if not words:
+        return set()
+    keys = {"".join(words)}
+    # Singularize the last word only. Never match substrings of product names.
+    last = words[-1]
+    forms = set()
+    if len(last) > 4 and last.endswith("ies"):
+        forms.add(last[:-3] + "y")
+    if len(last) > 4 and last.endswith("oes"):
+        forms.add(last[:-2])
+    if len(last) > 3 and last.endswith("s") and not last.endswith("ss"):
+        forms.add(last[:-1])
+    keys.update("".join(words[:-1] + [form]) for form in forms)
     return keys
+
+
+def product_name_forms(value):
+    # Preserve meaningful qualifiers such as with/without pods and root/leaf.
+    text = re.sub(r"^\s*\([a-z]\)\s*", "", value or "", flags=re.I)
+    if text.strip():
+        yield text.strip()
+    for part in re.split(r"/|;", text):
+        if part.strip():
+            yield part.strip()
+            if not re.search(r"\b(with|without|root|roots|leaf|leaves|seed|seeds|spice|infusion)\b", part, re.I):
+                without_parentheses = re.sub(r"\([^)]*\)", "", part).strip()
+                if without_parentheses:
+                    yield without_parentheses
+
+
+# Explicit equivalences for Annex I leaves. A code denotes the whole EU
+# residue group; only include names explicitly covered by that group.
+EU_NAME_MAP = {
+    "0163030": ("mango", "xoai"),
+    "0163020": ("banana", "chuoi"),
+    "0163080": ("pineapple", "khom"),
+    "0162030": ("passion fruit", "chanh day", "maracuja"),
+    "0162040": ("dragon fruit", "pitahaya", "pitaya", "thanh long", "prickly pear"),
+    "0110040": ("lime", "chanh khong hat"),
+    "0260010": ("beans with pods",),
+    "0401070": ("soybean", "soya bean", "dau nanh"),
+    "0234000": ("sweet corn", "sweetcorn", "bap ngot"),
+}
+
+
+# Named examples in Annex I, Regulation (EU) 2018/62. These are not
+# interchangeable names for the same crop; each existing DB row may receive
+# the MRL for its explicitly listed Annex I group.
+EU_MEMBER_NAMES = {
+    "0162040": (("dragon fruit", "pitahaya", "pitaya", "thanh long"),
+                ("prickly pear", "cactus fruit")),
+    "0260010": (("edamame", "vegetable soybean", "dau nanh rau"),),
+    "0234000": (("baby corn", "bap non"),),
+}
+
+
+def read_product_catalog(paths):
+    catalog = defaultdict(set)
+    for path in paths:
+        for _, stream in xml_streams(path):
+            root = None
+            for event, element in ET.iterparse(stream, events=("start", "end")):
+                if root is None:
+                    root = element
+                    if root.tag != "Pesticides":
+                        raise ValueError("Expected Pesticides root, got " + root.tag)
+                if event != "end" or element.tag != "Substances":
+                    continue
+                for product in element.findall("Product"):
+                    code = normalize_code(product.findtext("Product_code"))
+                    name = (product.findtext("Product_name") or "").strip()
+                    if code:
+                        catalog[code].add(name)
+                element.clear()
+                root.remove(element)
+    return dict(catalog)
+
+
+def group_codes(catalog):
+    codes = set(catalog)
+    groups = set()
+    for code in codes:
+        prefix = code.rstrip("0")
+        names = catalog[code]
+        if any(other != code and other.startswith(prefix) for other in codes):
+            groups.add(code)
+        elif any(re.search(r"\bothers?\b", name, re.I) for name in names):
+            groups.add(code)
+    return groups
 
 
 def alias_values(value):
@@ -229,10 +311,12 @@ class CommodityMatcher:
         self.columns = columns
         self.code_columns = [c for c in CODE_COLUMNS if c in columns]
         self.name_columns = [c for c in NAME_COLUMNS if c in columns]
+        self.display_names = {}
         self.codes = defaultdict(set)
         self.names = defaultdict(set)
         for row in rows:
             cid = row["commodity_id"]
+            self.display_names[cid] = row.get("name_en")
             for col in self.code_columns:
                 code = normalize_code(row.get(col))
                 if code:
@@ -241,29 +325,86 @@ class CommodityMatcher:
                 for name in alias_values(row.get(col)):
                     parts = name.split(",") if col == "aliases" else [name]
                     for part in parts:
-                        for key in name_keys(part):
-                            self.names[key].add(cid)
+                        # Index the full name and its slash-separated synonyms.
+                        for form in [part] + part.split("/"):
+                            for key in name_keys(form):
+                                self.names[key].add(cid)
 
     def match(self, code, name):
         key = normalize_code(code)
         ids = self.codes.get(key, set()) if key else set()
         if len(ids) == 1:
             return next(iter(ids)), "code"
+        # Animal tissue names repeat under multiple species in the export.
+        # Without a matching code, a bare tissue name cannot identify a crop.
+        if key and key.startswith("10") and normalize_name(name) in {
+                "muscle", "fat", "liver", "kidney", "edibleoffals"}:
+            return None, "unmatched"
         name_ids = set()
-        for key in name_keys(name):
-            name_ids.update(self.names.get(key, ()))
+        for form in product_name_forms(name):
+            for name_key in name_keys(form):
+                name_ids.update(self.names.get(name_key, ()))
         if len(name_ids) == 1:
             return next(iter(name_ids)), "name"
+        alias_ids = set()
+        for alias in EU_NAME_MAP.get(key, ()):
+            for name_key in name_keys(alias):
+                alias_ids.update(self.names.get(name_key, ()))
+        if len(alias_ids) == 1:
+            return next(iter(alias_ids)), "alias"
         return None, "unmatched"
+
+    def member_targets(self, code, primary):
+        targets = [] if primary is None else [primary]
+        for aliases in EU_MEMBER_NAMES.get(normalize_code(code), ()):
+            ids = set()
+            for alias in aliases:
+                for key in name_keys(alias):
+                    ids.update(self.names.get(key, ()))
+            if len(ids) == 1:
+                cid = next(iter(ids))
+                if cid not in targets:
+                    targets.append(cid)
+        return targets
+
+    def match_catalog(self, catalog):
+        groups = group_codes(catalog)
+        matches = {}
+        for code, names in sorted(catalog.items()):
+            if code in groups:
+                matches[code] = (None, "group")
+                continue
+            candidates = [self.match(code, name) for name in sorted(names)]
+            found = {(cid, method) for cid, method in candidates if cid is not None}
+            ids = {cid for cid, _ in found}
+            if len(ids) == 1:
+                cid = next(iter(ids))
+                method = min((m for i, m in found if i == cid), key=("code", "name", "alias").index)
+                matches[code] = (cid, method)
+            else:
+                matches[code] = (None, "unmatched")
+        # A bare name shared by different Annex groups (for example fresh
+        # and dried lentils) cannot identify the intended DB commodity.
+        by_id = defaultdict(list)
+        for code, (cid, method) in matches.items():
+            if cid is not None:
+                by_id[cid].append((code, method))
+        for entries in by_id.values():
+            if len(entries) > 1:
+                coded = [code for code, method in entries if method == "code"]
+                for code, _ in entries:
+                    if len(coded) != 1 or code != coded[0]:
+                        matches[code] = (None, "unmatched")
+        return matches
 
 
 def load_commodity_matcher(cur, schema, plan):
     columns = list(schema.columns["commodities"])
     plan.execute(cur, "commodities")
     rows = cur.fetchall()
-    samples = [{c: row.get(c) for c in columns if c in CODE_COLUMNS or c == "name_en"}
-               for row in rows[:10]]
-    print("commodities sample: " + json.dumps(samples, ensure_ascii=False, default=str), flush=True)
+    samples = [{c: row.get(c) for c in ("codex_code", "name_en", "name_vi")}
+               for row in rows[:15]]
+
     return CommodityMatcher(columns, rows), samples
 
 
@@ -287,8 +428,16 @@ def import_files(conn, paths):
         plan = ImportPlan(schema, defaults, policy)
         plan.probe(cur)
         matcher, commodity_samples = load_commodity_matcher(cur, schema, plan)
+        catalog = read_product_catalog(paths)
+        catalog_matches = matcher.match_catalog(catalog) if catalog else {}
+        catalog_targets = {code: matcher.member_targets(code, cid)
+                           for code, (cid, method) in catalog_matches.items() if method != "group"}
         xml_samples = []
-        match_counts = dict(code=0, name=0, unmatched=0)
+        match_counts = dict(code=0, name=0, alias=0, unmatched=0, group=0)
+        mrl_counts = defaultdict(int)
+        mango_document_rows = 0
+        if not any(method == "code" for _, method in catalog_matches.values()):
+            print("commodities sample: " + json.dumps(commodity_samples, ensure_ascii=False, default=str), flush=True)
         unmatched_codes = set()
         matched_ids = set()
         plan.execute(cur, "stage")
@@ -311,17 +460,23 @@ def import_files(conn, paths):
                 pair = (item["code"], item.get("product_name", ""))
                 if len(xml_samples) < 10 and pair not in xml_samples:
                     xml_samples.append(pair)
-                commodity, method = matcher.match(*pair)
+                code = normalize_code(pair[0])
+                commodity, method = catalog_matches[code] if code in catalog_matches else matcher.match(*pair)
+                targets = catalog_targets.get(code, [] if commodity is None else [commodity])
+                if commodity is None and targets:
+                    commodity, method = targets[0], "alias"
                 match_counts[method] += 1
                 if commodity is None:
                     stats["unmatched"] += 1
-                    unmatched_codes.add(item["code"])
+                    unmatched_codes.add(code or item["code"])
                     continue
                 stats["matched"] += 1
-                matched_ids.add(commodity)
+                matched_ids.update(targets)
                 if not item["mrl"] or not item["name"] or not item["document"] or not item["valid_from"]:
                     stats["skipped"] += 1
                     continue
+                if item["document"] == "Reg. (EU) 2026/1546" and code == "0163030":
+                    mango_document_rows += 1
                 standard_name = ingredient_name(item["name"])
                 slug = make_slug(standard_name)
                 if not slug:
@@ -345,7 +500,8 @@ def import_files(conn, paths):
                     if found:
                         documents[doc] = found["document_id"]
                         plan.execute(cur, "update_document", (
-                            item["effective"], item["published"], item["url"], item.get("title"), documents[doc]))
+                            doc == "Reg. (EU) 2026/1546", item["effective"], item["effective"],
+                            item["published"], item["url"], item.get("title"), documents[doc]))
                     else:
                         documents[doc] = insert_row(cur, "regulatory_documents", {
                             "market_code": "EU", "document_number": doc,
@@ -355,20 +511,34 @@ def import_files(conn, paths):
                 value, lod = item["mrl"]
                 start = item["valid_from"]
                 status = policy["upcoming"] if start > today else policy["past"]
-                row = dict(zip(BASE, (
-                    ingredients[slug], commodity, documents[doc], value, lod, False,
-                    status, start, item["residue"], item["notes"],
-                )))
-                row["market_code"] = "EU"
-                row = defaults.fill("mrl_records", row)
-                batch.append(tuple(row[c] for c in plan.stage_columns))
-                if len(batch) >= 1000:
-                    flush()
+                for target in targets:
+                    mrl_counts[target] += 1
+                    row = dict(zip(BASE, (
+                        ingredients[slug], target, documents[doc], value, lod, False,
+                        status, start, item["residue"], item["notes"],
+                    )))
+                    row["market_code"] = "EU"
+                    row = defaults.fill("mrl_records", row)
+                    batch.append(tuple(row[c] for c in plan.stage_columns))
+                    if len(batch) >= 1000:
+                        flush()
         flush()
+        group_set = {code for code, (_, method) in catalog_matches.items() if method == "group"}
+        def catalog_sample(codes, limit):
+            return [(code, sorted(catalog.get(code, ()))) for code in sorted(codes, key=str)[:limit]]
+        leaf_unmatched = unmatched_codes - group_set
+        matched_summary = []
+        for cid, count in mrl_counts.items():
+            matched_summary.append({"commodity_id": cid, "name_en": matcher.display_names.get(cid),
+                                    "mrl_records": count})
         diagnostics = {
             "columns": matcher.columns, "commodity_samples": commodity_samples,
-            "xml_samples": xml_samples, "match_counts": match_counts,
-            "unmatched_codes": sorted(unmatched_codes),
+            "xml_samples": catalog_sample(catalog, 10) or xml_samples, "match_counts": match_counts,
+            "matched_products": sorted(matched_summary, key=lambda x: str(x["name_en"])),
+            "unmatched_leaves": catalog_sample(leaf_unmatched, 30),
+            "unmatched_groups": catalog_sample(unmatched_codes & group_set, 15),
+            "mango": catalog_matches.get("0163030"),
+            "reg_2026_1546_mango_rows": mango_document_rows,
         }
         print("EU commodity matching: " + json.dumps(diagnostics, ensure_ascii=False, default=str), flush=True)
         if not stats["matched"]:
@@ -376,8 +546,9 @@ def import_files(conn, paths):
                              json.dumps(diagnostics, ensure_ascii=False, default=str))
         stats["matched_by_code"] = match_counts["code"]
         stats["matched_by_name"] = match_counts["name"]
+        stats["matched_by_alias"] = match_counts["alias"]
         stats["matched_commodities"] = len(matched_ids)
-        stats["unmatched_commodities"] = len(unmatched_codes)
+        stats["unmatched_commodities"] = len(leaf_unmatched)
         plan.execute(cur, "unique")
         plan.execute(cur, "index")
         plan.execute(cur, "analyze")

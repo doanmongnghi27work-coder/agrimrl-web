@@ -21,7 +21,8 @@ def create_strict_schema(conn):
                 CREATE TYPE mrl_status_enum AS ENUM ('active', 'upcoming', 'superseded');
                 CREATE TYPE document_kind AS ENUM ('regulation', 'notice');
                 CREATE TABLE commodities (
-                    commodity_id integer PRIMARY KEY, eu_code text, name_en text);
+                    commodity_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), codex_code text UNIQUE,
+                    name_vi text NOT NULL, name_en text NOT NULL);
                 CREATE TABLE active_ingredients (
                     ingredient_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
                     slug text NOT NULL UNIQUE, standard_name_en text NOT NULL,
@@ -37,7 +38,7 @@ def create_strict_schema(conn):
                 CREATE TABLE mrl_records (
                     mrl_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                     ingredient_id uuid NOT NULL REFERENCES active_ingredients,
-                    commodity_id integer NOT NULL REFERENCES commodities,
+                    commodity_id uuid NOT NULL REFERENCES commodities,
                     established_by_doc_id uuid NOT NULL REFERENCES regulatory_documents,
                     mrl_value numeric NOT NULL CHECK (mrl_value >= 0),
                     is_lod boolean NOT NULL, is_default_mrl boolean NOT NULL,
@@ -45,7 +46,7 @@ def create_strict_schema(conn):
                     market_residue_definition text NOT NULL, footnotes text,
                     market_code text NOT NULL,
                     UNIQUE (ingredient_id, commodity_id, established_by_doc_id, valid_from));
-                INSERT INTO commodities VALUES (1, '0163030', 'Mango');
+                INSERT INTO commodities (codex_code, name_vi, name_en) VALUES ('FI 0345', 'Xoai', 'Mango');
             """)
 
 
@@ -104,6 +105,25 @@ class PostgreSQLImportTests(unittest.TestCase):
             conn.rollback()
             conn.close()
 
+    def test_verified_document_date_corrects_existing_row(self):
+        conn = psycopg2.connect(os.environ["EU_TEST_DATABASE_URL"], cursor_factory=RealDictCursor)
+        try:
+            create_strict_schema(conn)
+            with conn.cursor() as cur:
+                cur.execute("""INSERT INTO regulatory_documents
+                    (market_code, document_number, title, published_date, effective_date, document_type)
+                    VALUES ('EU', 'Reg. (EU) 2026/1546', 'Existing', '2026-07-09',
+                            '2026-07-09', 'regulation')""")
+            result = eu.import_files(RollbackOnlyConnection(conn), [])
+            self.assertEqual(result["inserted"], 3)
+            with conn.cursor() as cur:
+                cur.execute("""SELECT effective_date FROM regulatory_documents
+                    WHERE document_number = 'Reg. (EU) 2026/1546'""")
+                self.assertEqual(cur.fetchone()["effective_date"], dt.date(2027, 1, 29))
+        finally:
+            conn.rollback()
+            conn.close()
+
     def test_preflight_collects_errors_and_leaves_transaction_usable(self):
         from eu_import_schema import introspect_schema, status_policy
         from eu_import_plan import ImportPlan
@@ -132,7 +152,7 @@ class PostgreSQLImportTests(unittest.TestCase):
             paths = eu.input_paths(["data/**/*.xml", "data/**/*.zip"])
             result = eu.import_files(RollbackOnlyConnection(conn), paths)
             self.assertGreater(result["inserted"], 3)
-            self.assertGreater(result["matched_by_code"], 0)
+            self.assertGreater(result["matched_by_name"] + result["matched_by_alias"], 0)
             self.assertGreater(result["publication_date_fallbacks"], 0)
         finally:
             conn.rollback()
