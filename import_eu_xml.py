@@ -14,6 +14,7 @@ from decimal import Decimal
 from db_helper import get_db_connection, make_slug
 from psycopg2 import sql
 from psycopg2.extras import execute_values
+from eu_required_columns import RequiredDefaults, load_required_columns, insert_row
 
 
 def ingredient_name(residue_name):
@@ -34,6 +35,21 @@ def parse_date(value):
         except ValueError:
             pass
     raise ValueError("Unrecognized date: " + value)
+
+
+def document_publication(element):
+    # Entry into force and the export Creation_Date are not publication dates.
+    fields = {}
+    for key, value in element.attrib.items():
+        fields[re.sub(r"[^a-z]", "", key.lower())] = value
+    for child in element:
+        if child.text:
+            fields[re.sub(r"[^a-z]", "", child.tag.lower())] = child.text
+    for key in ("publicationdate", "publisheddate", "dateofpublication",
+                "adoptiondate", "dateofadoption", "issuancedate"):
+        if fields.get(key, "").strip():
+            return parse_date(fields[key])
+    return None
 
 
 def parse_mrl(value):
@@ -92,6 +108,7 @@ def iter_records(stream):
         name = (element.findtext("Name") or "").strip()
         doc, url = document_info(element.findtext("directive"))
         effective = parse_date(element.findtext("entry_force"))
+        published = document_publication(element)
         sub_notes = [x.text.strip() for x in element.findall("Substances_ft/Footnotes_sub") if x.text and x.text.strip()]
         for product in element.findall("Product"):
             code = (product.findtext("Product_code") or "").strip()
@@ -114,7 +131,7 @@ def iter_records(stream):
                 yield {
                     "name": name, "code": code, "product_name": product_name, "mrl": parsed,
                     "document": doc, "url": url, "effective": effective,
-                    "published": None, "cas": None, "valid_from": valid_from,
+                    "published": published, "cas": None, "valid_from": valid_from,
                     "residue": name, "notes": "\n".join(notes) or None,
                 }
         element.clear()
@@ -272,13 +289,18 @@ def import_files(conn, paths):
         match_counts = dict(code=0, name=0, unmatched=0)
         unmatched_codes = set()
         matched_ids = set()
-        cur.execute("""
-            CREATE TEMP TABLE eu_stage ON COMMIT DROP AS
-            SELECT ingredient_id, commodity_id, established_by_doc_id, mrl_value,
-                   is_lod, is_default_mrl, status, valid_from,
-                   market_residue_definition, footnotes
-            FROM mrl_records WITH NO DATA
-        """)
+        required = load_required_columns(cur)
+        defaults = RequiredDefaults(required, today)
+        base_columns = ["ingredient_id", "commodity_id", "established_by_doc_id", "mrl_value",
+                        "is_lod", "is_default_mrl", "status", "valid_from",
+                        "market_residue_definition", "footnotes"]
+        stage_columns = base_columns + [
+            c for c, spec in required["mrl_records"].items()
+            if c not in base_columns and c != "market_code" and spec["column_default"] is None
+        ]
+        column_sql = sql.SQL(", ").join(map(sql.Identifier, stage_columns))
+        cur.execute(sql.SQL("CREATE TEMP TABLE eu_stage ON COMMIT DROP AS "
+                            "SELECT {} FROM mrl_records WITH NO DATA").format(column_sql))
         ingredients = {}
         documents = {}
         batch = []
@@ -313,12 +335,16 @@ def import_files(conn, paths):
                     stats["skipped"] += 1
                     continue
                 if slug not in ingredients:
-                    cur.execute("""
-                        INSERT INTO active_ingredients (slug, standard_name_en, cas_number, is_banned_in_vn)
-                        VALUES (%s, %s, %s, FALSE) ON CONFLICT (slug) DO NOTHING
-                    """, (slug, standard_name[:100], item["cas"]))
                     cur.execute("SELECT ingredient_id FROM active_ingredients WHERE slug = %s", (slug,))
-                    ingredients[slug] = cur.fetchone()["ingredient_id"]
+                    found = cur.fetchone()
+                    if not found:
+                        insert_row(cur, "active_ingredients", {
+                            "slug": slug, "standard_name_en": standard_name[:100],
+                            "cas_number": item["cas"], "is_banned_in_vn": False,
+                        }, defaults, conflict_slug=True)
+                        cur.execute("SELECT ingredient_id FROM active_ingredients WHERE slug = %s", (slug,))
+                        found = cur.fetchone()
+                    ingredients[slug] = found["ingredient_id"]
                 doc = item["document"]
                 if doc not in documents:
                     cur.execute("""
@@ -330,24 +356,28 @@ def import_files(conn, paths):
                         documents[doc] = found["document_id"]
                         cur.execute("""
                             UPDATE regulatory_documents
-                            SET effective_date = COALESCE(%s, effective_date),
-                                published_date = COALESCE(%s, published_date),
+                            SET effective_date = COALESCE(effective_date, %s),
+                                published_date = COALESCE(published_date, %s),
                                 source_url = COALESCE(source_url, %s),
                                 title = COALESCE(%s, title)
                             WHERE document_id = %s
                         """, (item["effective"], item["published"], item["url"], item.get("title"), documents[doc]))
                     else:
-                        cur.execute("""
-                            INSERT INTO regulatory_documents
-                            (market_code, document_number, title, published_date, effective_date, source_url)
-                            VALUES ('EU', %s, %s, %s, %s, %s) RETURNING document_id
-                        """, (doc, item.get("title") or doc, item["published"], item["effective"], item["url"]))
-                        documents[doc] = cur.fetchone()["document_id"]
+                        documents[doc] = insert_row(cur, "regulatory_documents", {
+                            "market_code": "EU", "document_number": doc,
+                            "title": item.get("title") or doc, "published_date": item["published"],
+                            "effective_date": item["effective"], "source_url": item["url"],
+                        }, defaults, returning="document_id")
                 value, lod = item["mrl"]
                 start = item["valid_from"]
                 status = "upcoming" if start > today else "superseded"
-                batch.append((ingredients[slug], commodity, documents[doc], value,
-                              lod, False, status, start, item["residue"], item["notes"]))
+                row = dict(zip(base_columns, (
+                    ingredients[slug], commodity, documents[doc], value, lod, False,
+                    status, start, item["residue"], item["notes"],
+                )))
+                row["market_code"] = "EU"
+                row = defaults.fill("mrl_records", row)
+                batch.append(tuple(row[c] for c in stage_columns))
                 if len(batch) >= 1000:
                     flush()
         flush()
@@ -391,17 +421,15 @@ def import_files(conn, paths):
                    COALESCE(s.footnotes, m.footnotes))
         """)
         stats["updated"] = cur.rowcount
-        cur.execute("""
-            INSERT INTO mrl_records
-                (ingredient_id, commodity_id, established_by_doc_id, mrl_value, is_lod,
-                 is_default_mrl, status, valid_from, market_residue_definition, footnotes, market_code)
+        cur.execute(sql.SQL("""
+            INSERT INTO mrl_records ({}, market_code)
             SELECT s.*, 'EU' FROM eu_unique s
             WHERE NOT EXISTS (
                 SELECT 1 FROM mrl_records m WHERE m.market_code = 'EU'
                   AND m.ingredient_id = s.ingredient_id AND m.commodity_id = s.commodity_id
                   AND m.established_by_doc_id = s.established_by_doc_id AND m.valid_from = s.valid_from
             )
-        """)
+        """).format(column_sql))
         stats["inserted"] = cur.rowcount
         # Reconcile only pairs touched by this import. Keep future records
         # upcoming and select the latest applicable record for each pair.
@@ -432,6 +460,8 @@ def import_files(conn, paths):
             UPDATE mrl_records SET status = 'active'
             WHERE record_id IN (SELECT record_id FROM eu_winners) AND status <> 'active'
         """)
+    defaults.report()
+    stats["publication_date_fallbacks"] = defaults.publication_fallbacks
     conn.commit()
     return stats
 
