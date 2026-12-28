@@ -326,14 +326,12 @@ async def list_regulatory_documents(
                                         AND mr.commodity_id::text = %s
                                         AND mr.market_code = ANY(%s)
                                   )
-                                  OR rd.title ILIKE %s
-                                  OR COALESCE(rd.ai_summary_vi, '') ILIKE %s
                               )
                             ORDER BY rd.document_id, rd.effective_date ASC, rd.market_code ASC
                         ) d
                         ORDER BY d.effective_date ASC NULLS LAST, d.market_code ASC, d.document_number ASC
                         LIMIT %s;
-                    """, (market_list, commodity_id, market_list, kw_en, kw_vi, document_limit))
+                    """, (market_list, commodity_id, market_list, document_limit))
                     upcoming_docs = cur.fetchall()                    # 2. Van ban hien hanh ap dung cho nong san dang chon
                     cur.execute("""
                         SELECT *
@@ -623,12 +621,6 @@ async def get_commodity_matrix(
                     FROM mrl_records mr
                     WHERE mr.commodity_id::text = %s
                       AND mr.market_code = ANY(%s)
-                      AND COALESCE(mr.is_default_mrl, FALSE) = FALSE
-                    UNION
-                    SELECT DISTINCT mis.ingredient_id
-                    FROM market_ingredient_status mis
-                    WHERE mis.market_code = ANY(%s)
-                      AND mis.regulation_status IN ('allowed', 'banned')
                 )
                 SELECT
                     ai.ingredient_id::text AS ingredient_id,
@@ -641,7 +633,7 @@ async def get_commodity_matrix(
                   AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
                   AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
                 ORDER BY ai.standard_name_en ASC;
-            """, (commodity_id, market_list, market_list, only_regulated, keyword, keyword, keyword, only_banned_vn))
+            """, (commodity_id, market_list, only_regulated, keyword, keyword, keyword, only_banned_vn))
             ingredient_rows = cur.fetchall()
 
             cur.execute("""
@@ -669,29 +661,9 @@ async def get_commodity_matrix(
             """, (commodity_id, market_list))
             records = cur.fetchall()
 
-            cur.execute("""
-                SELECT
-                    mis.ingredient_id,
-                    mis.market_code,
-                    mis.regulation_status,
-                    rd.document_number,
-                    rd.title AS document_title,
-                    rd.effective_date,
-                    rd.source_url,
-                    rd.ai_summary_vi
-                FROM market_ingredient_status mis
-                LEFT JOIN regulatory_documents rd
-                    ON mis.source_document_id = rd.document_id::text
-                WHERE mis.market_code = ANY(%s)
-                  AND mis.regulation_status IN ('allowed', 'banned');
-            """, (market_list,))
-            statuses = cur.fetchall()
-
             grouped = {}
             for r in records:
                 grouped.setdefault((r["ingredient_id"], r["market_code"]), []).append(r)
-
-            status_map = {(r["ingredient_id"], r["market_code"]): r for r in statuses}
 
             rows = []
             for ing in ingredient_rows:
@@ -703,7 +675,6 @@ async def get_commodity_matrix(
                         grouped.get((ing_id, m_code), []),
                         ing_id,
                         m_code,
-                        status_map.get((ing_id, m_code)),
                     )
                     markets_obj[m_code] = cell
                     if cell is not None:
@@ -717,6 +688,18 @@ async def get_commodity_matrix(
                     "markets": markets_obj,
                     "regulated_in_selected_markets": has_regulation,
                 })
+
+            def has_specific_mrl(row):
+                return any(
+                    not record["is_default_mrl"]
+                    for market in market_list
+                    for record in grouped.get((row["ingredient_id"], market), [])
+                )
+
+            rows.sort(key=lambda row: (
+                not has_specific_mrl(row),
+                (row.get("standard_name_en") or "").casefold(),
+            ))
 
             return {
                 "commodity": comm,

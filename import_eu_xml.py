@@ -46,7 +46,7 @@ def document_publication(element):
         fields[re.sub(r"[^a-z]", "", key.lower())] = value
     for child in element:
         if child.text:
-            fields[re.sub(r"[^a-z]", "", child.tag.lower())] = child.text
+            fields[re.sub(r"[^a-z]", "", child.tag.rsplit("}", 1)[-1].lower())] = child.text
     for key in ("publicationdate", "publisheddate", "dateofpublication",
                 "adoptiondate", "dateofadoption", "issuancedate"):
         if fields.get(key, "").strip():
@@ -63,6 +63,17 @@ def parse_mrl(value):
     if not match:
         return None
     return Decimal(match.group(1)), lod
+
+
+def is_default_mrl(value, parsed):
+    """Return true only for an explicit 0.01* analytical default."""
+    return bool(parsed and parsed[0] == Decimal("0.01") and parsed[1]
+                and re.search(r"\*|\bLOD\b|limit of analytical determination", value or "", re.I))
+
+
+def child_text(element, name):
+    child = next((item for item in element if item.tag.rsplit("}", 1)[-1] == name), None)
+    return child.text.strip() if child is not None and child.text else None
 
 
 def document_info(raw):
@@ -103,38 +114,52 @@ def iter_records(stream):
     for event, element in ET.iterparse(stream, events=("start", "end")):
         if root is None:
             root = element
-            if root.tag != "Pesticides":
+            if root.tag.rsplit("}", 1)[-1] != "Pesticides":
                 raise ValueError("Expected Pesticides root, got " + root.tag)
-        if event != "end" or element.tag != "Substances":
+        if event != "end" or element.tag.rsplit("}", 1)[-1] != "Substances":
             continue
-        name = (element.findtext("Name") or "").strip()
-        doc, url = document_info(element.findtext("directive"))
-        effective = parse_date(element.findtext("entry_force"))
+        name = child_text(element, "Name") or ""
+        doc, url = document_info(child_text(element, "directive"))
+        effective = parse_date(child_text(element, "entry_force"))
         published = document_publication(element)
-        sub_notes = [x.text.strip() for x in element.findall("Substances_ft/Footnotes_sub") if x.text and x.text.strip()]
-        for product in element.findall("Product"):
-            code = (product.findtext("Product_code") or "").strip()
-            product_name = (product.findtext("Product_name") or "").strip()
-            raw = product.findtext("MRL")
-            start = parse_date(product.findtext("ApplicationDate")) or effective
+        sub_notes = [x.text.strip() for parent in element
+                     if parent.tag.rsplit("}", 1)[-1] == "Substances_ft"
+                     for x in parent if x.tag.rsplit("}", 1)[-1] == "Footnotes_sub"
+                     and x.text and x.text.strip()]
+        for product in (x for x in element if x.tag.rsplit("}", 1)[-1] == "Product"):
+            code = child_text(product, "Product_code") or ""
+            product_name = child_text(product, "Product_name") or ""
+            raw = child_text(product, "MRL")
+            start = parse_date(child_text(product, "ApplicationDate")) or effective
             if start and effective:
                 start = max(start, effective)
-            notes = sub_notes + [x.text.strip() for x in product.findall("MRL_ft/Footnotes_MRL") if x.text and x.text.strip()]
-            # A dated NewMRL is a separate change. Undated NewMRL values
-            # are frequently placeholders and must not replace the current MRL.
-            changes = [(raw, start)]
-            for change in product.findall("MRL_ft"):
-                new_date = parse_date(change.findtext("ApplicationDate"))
-                new_value = change.findtext("NewMRL")
+            # A dated NewMRL is scoped to its own MRL_ft node. Older exporters
+            # put ApplicationDate on Product, so that date remains the baseline.
+            changes = []
+            baseline_notes = []
+            dated_changes = []
+            for change in (x for x in product if x.tag.rsplit("}", 1)[-1] == "MRL_ft"):
+                new_date = parse_date(child_text(change, "ApplicationDate"))
+                new_value = child_text(change, "NewMRL")
+                change_notes = [x.text.strip() for x in change
+                                if x.tag.rsplit("}", 1)[-1] == "Footnotes_MRL"
+                                and x.text and x.text.strip()]
                 if new_date and new_value and new_value.strip():
-                    changes.append((new_value, new_date))
-            for value, valid_from in changes:
+                    dated_changes.append((new_value,
+                                          max(new_date, effective) if effective else new_date,
+                                          change_notes))
+                else:
+                    baseline_notes.extend(change_notes)
+            changes.append((raw, start, baseline_notes))
+            changes.extend(dated_changes)
+            for value, valid_from, change_notes in changes:
                 parsed = parse_mrl(value)
                 yield {
                     "name": name, "code": code, "product_name": product_name, "mrl": parsed,
+                    "is_default_mrl": is_default_mrl(value, parsed),
                     "document": doc, "url": url, "effective": effective,
                     "published": published, "cas": None, "valid_from": valid_from,
-                    "residue": name, "notes": "\n".join(notes) or None,
+                    "residue": name, "notes": "\n".join(sub_notes + change_notes) or None,
                 }
         element.clear()
         root.remove(element)
@@ -161,6 +186,7 @@ def iter_sources(paths):
             "url": "https://data.europa.eu/eli/reg/2026/1546/oj",
             "title": "Commission Regulation (EU) 2026/1546 on MRLs for benomyl, carbendazim and thiophanate-methyl",
             "effective": dt.date(2027, 1, 29), "published": dt.date(2026, 7, 9),
+            "is_default_mrl": True,
             "cas": None, "valid_from": dt.date(2027, 1, 29), "residue": name,
             "notes": "Annex V, 0100000: lower limit of analytical determination. Article 2 transitional provisions apply.",
         }])
@@ -260,13 +286,13 @@ def read_product_catalog(paths):
             for event, element in ET.iterparse(stream, events=("start", "end")):
                 if root is None:
                     root = element
-                    if root.tag != "Pesticides":
+                    if root.tag.rsplit("}", 1)[-1] != "Pesticides":
                         raise ValueError("Expected Pesticides root, got " + root.tag)
-                if event != "end" or element.tag != "Substances":
+                if event != "end" or element.tag.rsplit("}", 1)[-1] != "Substances":
                     continue
-                for product in element.findall("Product"):
-                    code = normalize_code(product.findtext("Product_code"))
-                    name = (product.findtext("Product_name") or "").strip()
+                for product in (x for x in element if x.tag.rsplit("}", 1)[-1] == "Product"):
+                    code = normalize_code(child_text(product, "Product_code"))
+                    name = child_text(product, "Product_name") or ""
                     if code:
                         catalog[code].add(name)
                 element.clear()
@@ -514,7 +540,8 @@ def import_files(conn, paths):
                 for target in targets:
                     mrl_counts[target] += 1
                     row = dict(zip(BASE, (
-                        ingredients[slug], target, documents[doc], value, lod, False,
+                        ingredients[slug], target, documents[doc], value, lod,
+                        bool(item.get("is_default_mrl", False)),
                         status, start, item["residue"], item["notes"],
                     )))
                     row["market_code"] = "EU"
