@@ -154,6 +154,8 @@ def main():
                 }))
                 docs_by_crop[crop] = live_docs
                 doc_count = len({d["document_number"] for d in live_docs.get("active", []) + live_docs.get("upcoming", [])})
+                xml_doc_count = len({item["document"] for item in xml_current.values()
+                                     if item["document"]})
                 xml_non_default = sum(1 for i in xml_current.values()
                                       if i["mrl"][0] != Decimal("0.01"))
                 xml_default = sum(1 for i in xml_current.values() if i.get("is_default_mrl"))
@@ -164,13 +166,15 @@ def main():
                 live_default = sum(1 for r in live_rows.values() if r and r["is_default_mrl"])
                 print(f"{crop}: XML={len(xml_current)} Neon={len(neon)} Render={len(live_rows)} "
                       f"non_0.01 XML/Neon/Render={xml_non_default}/{neon_non_default}/{live_non_default} "
-                      f"default_0.01* XML/Neon/Render={xml_default}/{neon_default}/{live_default} docs={doc_count}")
+                      f"default_0.01* XML/Neon/Render={xml_default}/{neon_default}/{live_default} "
+                      f"docs XML/Render={xml_doc_count}/{doc_count}")
                 mismatch(mismatches, f"{crop} ingredient rows", len(xml_current), len(neon))
                 mismatch(mismatches, f"{crop} Render ingredient rows", len(xml_current), len(live_rows))
                 mismatch(mismatches, f"{crop} quantitative MRL rows", xml_non_default, neon_non_default)
                 mismatch(mismatches, f"{crop} Render quantitative MRL rows", xml_non_default, live_non_default)
                 mismatch(mismatches, f"{crop} default 0.01* rows", xml_default, neon_default)
                 mismatch(mismatches, f"{crop} Render default 0.01* rows", xml_default, live_default)
+                mismatch(mismatches, f"{crop} document count", xml_doc_count, doc_count)
                 for ingredient, item in xml_current.items():
                     if item["mrl"][0] == Decimal("0.01"):
                         continue
