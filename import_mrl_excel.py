@@ -270,6 +270,21 @@ def workbook_rows(path):
             yield sheet.title, header_row, row_number, re.sub(r"\s+", " ", name).strip(), row, market_columns
 
 
+def workbook_row_slugs(excel_rows):
+    """Give repeated names stable per-row slugs so DB uniqueness cannot collapse them."""
+    occurrences = Counter()
+    result = {}
+    for sheet_name, _, row_number, ingredient, _, _ in excel_rows:
+        crop = sheet_name.strip()
+        base_slug = make_slug(ingredient)
+        key = (crop, base_slug)
+        occurrence = occurrences[key]
+        occurrences[key] += 1
+        result[(crop, row_number)] = (base_slug if occurrence == 0 else
+                                      base_slug + "-excel-row-" + str(row_number))
+    return result
+
+
 MANGO_US_EXPECTED = {
     "Carfentrazone-ethyl": "0.1", "Cyantraniliprole": "0.7", "Cyprodinil": "1.2",
     "Cyromazine": "0.5", "Chlorantraniliprole": "4.0", "Chlorothalonil": "1.0",
@@ -393,6 +408,7 @@ def import_workbook(path, dry_run=False):
             excel_rows = list(workbook_rows(path))
             total_rows = len(excel_rows)
             seen_mrl_keys = set()
+            row_slugs = workbook_row_slugs(excel_rows)
             for sheet_name, _, row_number, ingredient, row, market_columns in excel_rows:
                 crop = sheet_name.strip()
                 if crop not in sheet_names:
@@ -423,12 +439,12 @@ def import_workbook(path, dry_run=False):
                                         "excel": str(parsed[0]), "xml": sorted(str(x) for x in xml_value["values"]),
                                     })
                             continue
-                    slug = make_slug(ingredient)
+                    slug = row_slugs[(crop, row_number)]
                     if not slug:
                         counts[(crop, market)]["skipped_empty_name"] += 1
                         continue
                     key = (slug, commodity_id, market, row_number)
-                    duplicate_key = (slug, commodity_id, market)
+                    duplicate_key = (make_slug(ingredient), commodity_id, market)
                     is_duplicate = duplicate_key in seen_mrl_keys
                     seen_mrl_keys.add(duplicate_key)
                     record = {"slug": slug, "name": ingredient, "commodity_id": commodity_id,

@@ -74,6 +74,17 @@ class ParseMrlTests(unittest.TestCase):
         self.assertEqual([parse_mrl(sheet.cell(row, 6).value)[0] for row in rows],
                          [Decimal("5"), Decimal("0.1")])
 
+    def test_duplicate_names_get_stable_distinct_database_slugs(self):
+        rows = list(import_mrl_excel.workbook_rows(WORKBOOK))
+        slugs = import_mrl_excel.workbook_row_slugs(rows)
+        duplicate = [row for row in rows if row[0].strip() == "DRAGON FRUIT"
+                     and row[3] == "Buprofezin"]
+        self.assertEqual(len(duplicate), 2)
+        first = (duplicate[0][0].strip(), duplicate[0][2])
+        second = (duplicate[1][0].strip(), duplicate[1][2])
+        self.assertNotEqual(slugs[first], slugs[second])
+        self.assertTrue(slugs[second].startswith("buprofezin-excel-row-"))
+
 
 class XmlCacheTests(unittest.TestCase):
     def test_xml_index_is_built_once_and_lookup_is_by_normalized_key(self):
