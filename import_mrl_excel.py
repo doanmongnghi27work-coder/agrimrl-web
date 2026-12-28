@@ -227,10 +227,18 @@ def bulk_update(cur, table, schema, updates):
     for change_columns, items in grouped.items():
         all_columns = pk_columns + list(change_columns)
         assignments = sql.SQL(", ").join(
-            sql.SQL("{} = v.{}").format(sql.Identifier(column), sql.Identifier(column))
+            sql.SQL("{} = {}").format(
+                sql.Identifier(column),
+                sql.SQL("v.{}::uuid").format(sql.Identifier(column))
+                if schema.columns[table][column]["udt_name"] == "uuid"
+                else sql.SQL("v.{}").format(sql.Identifier(column)))
             for column in change_columns)
         join_sql = sql.SQL(" AND ").join(
-            sql.SQL("t.{} = v.{}").format(sql.Identifier(column), sql.Identifier(column))
+            sql.SQL("t.{} = {}").format(
+                sql.Identifier(column),
+                sql.SQL("v.{}::uuid").format(sql.Identifier(column))
+                if schema.columns[table][column]["udt_name"] == "uuid"
+                else sql.SQL("v.{}").format(sql.Identifier(column)))
             for column in pk_columns)
         statement = sql.SQL("UPDATE {} AS t SET {} FROM (VALUES %s) AS v ({}) WHERE {}").format(
             sql.Identifier(table), assignments,
@@ -312,15 +320,26 @@ def check_mango_us_samples(samples):
     return missing
 
 
-def load_db_cache(cur, markets):
+def load_db_cache(cur, markets, commodity_ids, pending):
     cur.execute("SELECT * FROM active_ingredients")
     active_rows = cur.fetchall()
     active_by_slug = {row["slug"]: row for row in active_rows}
     cur.execute("SELECT * FROM regulatory_documents")
     document_rows = cur.fetchall()
     documents = {(row["market_code"], row["document_number"]): row for row in document_rows}
-    cur.execute("SELECT * FROM mrl_records WHERE market_code = ANY(%s)", (sorted(markets),))
-    mrl_rows = cur.fetchall()
+    ingredient_ids = sorted({id_text(active_by_slug[record["slug"]]["ingredient_id"])
+                             for record in pending.values() if record["slug"] in active_by_slug})
+    selected_commodity_ids = sorted({id_text(value) for value in commodity_ids if value})
+    if ingredient_ids and selected_commodity_ids:
+        cur.execute("""
+            SELECT * FROM mrl_records
+            WHERE ingredient_id = ANY(%s::uuid[])
+              AND commodity_id = ANY(%s::uuid[])
+              AND market_code = ANY(%s)
+        """, (ingredient_ids, selected_commodity_ids, sorted(markets)))
+        mrl_rows = cur.fetchall()
+    else:
+        mrl_rows = []
     mrl_by_combo = defaultdict(list)
     for row in mrl_rows:
         key = (id_text(row["ingredient_id"]), id_text(row["commodity_id"]), row["market_code"])
@@ -425,7 +444,7 @@ def import_workbook(path, dry_run=False):
 
             step_started = time.perf_counter()
             markets = {record["market"] for record in pending.values()}
-            active_by_slug, documents, mrl_by_combo = load_db_cache(cur, markets)
+            active_by_slug, documents, mrl_by_combo = load_db_cache(cur, markets, crop_ids.values(), pending)
             print("STEP load_db_cache active_ingredients=" + str(len(active_by_slug)) +
                   " regulatory_documents=" + str(len(documents)) +
                   " mrl_records=" + str(sum(len(rows) for rows in mrl_by_combo.values())) +
