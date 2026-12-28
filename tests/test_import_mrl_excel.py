@@ -65,6 +65,15 @@ class ParseMrlTests(unittest.TestCase):
             "MANGO", "DRAGON FRUIT", "BANANAS", "PINEAPPLE", "SEEDLESS LIME",
         })
 
+    def test_duplicate_ingredient_rows_with_distinct_values_are_present(self):
+        workbook = openpyxl.load_workbook(WORKBOOK, data_only=True)
+        sheet = workbook["DRAGON FRUIT "]
+        rows = [row for row in range(6, sheet.max_row + 1)
+                if sheet.cell(row, 3).value == "Buprofezin"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([parse_mrl(sheet.cell(row, 6).value)[0] for row in rows],
+                         [Decimal("5"), Decimal("0.1")])
+
 
 class XmlCacheTests(unittest.TestCase):
     def test_xml_index_is_built_once_and_lookup_is_by_normalized_key(self):

@@ -372,6 +372,7 @@ def import_workbook(path, dry_run=False):
                               for market in MARKET_ALIASES.values()}
             excel_rows = list(workbook_rows(path))
             total_rows = len(excel_rows)
+            seen_mrl_keys = set()
             for sheet_name, _, row_number, ingredient, row, market_columns in excel_rows:
                 crop = sheet_name.strip()
                 if crop not in sheet_names:
@@ -406,12 +407,13 @@ def import_workbook(path, dry_run=False):
                     if not slug:
                         counts[(crop, market)]["skipped_empty_name"] += 1
                         continue
-                    key = (slug, commodity_id, market)
+                    key = (slug, commodity_id, market, row_number)
+                    duplicate_key = (slug, commodity_id, market)
+                    is_duplicate = duplicate_key in seen_mrl_keys
+                    seen_mrl_keys.add(duplicate_key)
                     record = {"slug": slug, "name": ingredient, "commodity_id": commodity_id,
-                              "market": market, "parsed": parsed, "crop": crop, "row": row_number}
-                    old = pending.get(key)
-                    if old and old["parsed"] != parsed:
-                        raise ValueError("Conflicting duplicate Excel values for " + ingredient + "/" + crop + "/" + market)
+                              "market": market, "parsed": parsed, "crop": crop, "row": row_number,
+                              "duplicate": is_duplicate}
                     pending[key] = record
             print("STEP excel_read sheets=" + str(len(sheet_names)) + " rows=" + str(total_rows) +
                   " valid_mrl_cells=" + str(sum(x["excel_count"] for x in counts.values())) +
@@ -525,14 +527,14 @@ def import_workbook(path, dry_run=False):
                 market = record["market"]
                 doc_id = doc_id_by_market[market]
                 value, is_lod, is_default = record["parsed"]
+                source_tag = "Workbook source: " + path.name + "; sheet: " + record["crop"] + "; row: " + str(record["row"])
                 values = {
                     "ingredient_id": ingredient_id, "commodity_id": commodity_id,
                     "established_by_doc_id": doc_id, "market_code": market,
                     "mrl_value": value, "is_lod": is_lod, "is_default_mrl": is_default,
-                    "status": policy["active"], "valid_from": today,
+                    "status": policy["past"] if record["duplicate"] else policy["active"], "valid_from": today,
                     "market_residue_definition": None,
-                    "footnotes": "Source: " + path.name + "; sheet: " + record["crop"] +
-                                 "; row: " + str(record["row"]) if is_default else "",
+                    "footnotes": source_tag,
                 }
                 values = defaults.fill("mrl_records", {
                     key: value for key, value in values.items() if key in schema.columns["mrl_records"]
@@ -540,7 +542,8 @@ def import_workbook(path, dry_run=False):
                 combo = (id_text(ingredient_id), record["commodity_id"], market)
                 existing_rows = mrl_by_combo.get(combo, [])
                 exact = next((row for row in existing_rows
-                              if id_text(row.get("established_by_doc_id")) == id_text(doc_id)), None)
+                              if id_text(row.get("established_by_doc_id")) == id_text(doc_id)
+                              and row.get("footnotes") == source_tag), None)
                 active = [row for row in existing_rows if str(row.get("status", "")).lower() == policy["active"]]
                 chosen = exact or (max(active, key=lambda r: str(r.get("valid_from") or "")) if active else None)
                 if chosen is None and broad_unique and existing_rows:
@@ -549,10 +552,12 @@ def import_workbook(path, dry_run=False):
                     changes = {key: val for key, val in values.items() if key not in schema.primary_key}
                     pk_values = {key: chosen[key] for key in schema.primary_key}
                     mrl_updates.append((pk_values, changes))
-                    for other in active:
-                        if other is chosen:
-                            continue
-                        mrl_updates.append(({key: other[key] for key in schema.primary_key}, {"status": policy["past"]}))
+                    if not record["duplicate"]:
+                        for other in active:
+                            if other is chosen:
+                                continue
+                            mrl_updates.append(({key: other[key] for key in schema.primary_key},
+                                                {"status": policy["past"]}))
                     counts[(record["crop"], market)]["updated"] += 1
                 else:
                     insert_values = dict(values)
@@ -621,7 +626,7 @@ def print_verification_table(path, digest):
             doc_numbers = [prefix + "-" + market for market in markets]
             cur.execute("""
                 SELECT mr.commodity_id::text AS commodity_id, mr.market_code,
-                       count(DISTINCT mr.ingredient_id) AS n
+                       count(*) AS n
                 FROM mrl_records mr
                 JOIN regulatory_documents rd ON rd.document_id = mr.established_by_doc_id
                 WHERE mr.commodity_id::text = ANY(%s) AND mr.market_code = ANY(%s)
