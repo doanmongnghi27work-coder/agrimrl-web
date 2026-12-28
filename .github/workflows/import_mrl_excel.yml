@@ -21,7 +21,7 @@ concurrency:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,18 +33,14 @@ jobs:
         run: |
           python -c "import pathlib, py_compile; files=list(pathlib.Path('.').rglob('*.py')); [py_compile.compile(str(p), doraise=True) for p in files]; print(f'compiled={len(files)}')"
           python -m unittest discover -s tests -p 'test_import_mrl_excel.py'
-      - name: Import MRL workbook
+      - name: Batch import, commit, and verify Neon and Render
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           FILE_PATH: ${{ inputs.file_path }}
           DRY_RUN: ${{ inputs.dry_run }}
+          RENDER_API_URL: https://agrimrls.onrender.com/api/v1
         run: |
           args=()
           if [ -n "$FILE_PATH" ]; then args+=(--file "$FILE_PATH"); fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           python import_mrl_excel.py "${args[@]}"
-      - name: Count committed Neon rows
-        if: ${{ !inputs.dry_run }}
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python -c "from import_mrl_excel import print_neon_counts; print_neon_counts()"

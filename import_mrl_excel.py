@@ -5,20 +5,23 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import urlopen
 
 import openpyxl
 from psycopg2 import sql
-from psycopg2.extras import Json
+from psycopg2.extras import Json, execute_values
 
 from db_helper import get_db_connection, make_slug
 from eu_import_schema import introspect_schema, status_policy
-from eu_required_columns import RequiredDefaults, insert_row
+from eu_required_columns import RequiredDefaults
 from import_eu_xml import (
     CommodityMatcher, alias_values, ingredient_name as eu_ingredient_name, input_paths, iter_sources,
-    normalize_code,
+    normalize_code, normalize_name,
 )
 
 MARKET_ALIASES = {
@@ -110,7 +113,7 @@ def resolve_commodity(matcher, crop_name):
     if commodity_id:
         return commodity_id, method
     variants = {
-        "seedless lime": ("lime", "limes", "seedless limes"),
+        "seedless lime": ("chanh khong hat", "seedless lime", "seedless limes", "lime", "limes"),
         "dragon fruit": ("dragon fruit", "dragon fruits", "pitaya", "pitahaya"),
         "banana": ("banana", "bananas"),
         "pineapple": ("pineapple", "pineapples"),
@@ -149,12 +152,16 @@ def get_commodity_matcher(cur, schema):
 
 def latest_eu_xml_values(matcher):
     """Index current EU XML values by matched commodity and ingredient slug."""
+    started = time.perf_counter()
     latest = {}
     xml_paths = sorted(Path(__file__).resolve().parent.joinpath("data").glob("*.xml"))
     if not xml_paths:
         return {}
     for source_name, records in iter_sources(input_paths([str(path) for path in xml_paths])):
+        file_started = time.perf_counter()
+        parsed_rows = 0
         for item in records:
+            parsed_rows += 1
             if not item.get("name") or not item.get("mrl"):
                 continue
             code = normalize_code(item.get("code"))
@@ -174,6 +181,10 @@ def latest_eu_xml_values(matcher):
                     latest[key] = {"valid_from": valid_from, "values": {value}, "source": source_name}
                 elif valid_from == previous["valid_from"]:
                     previous["values"].add(value)
+        print("STEP xml_file=" + Path(source_name).name + " rows=" + str(parsed_rows) +
+              " elapsed_seconds=" + format(time.perf_counter() - file_started, ".2f"), flush=True)
+    print("STEP xml_parse_done files=" + str(len(xml_paths)) + " keys=" + str(len(latest)) +
+          " elapsed_seconds=" + format(time.perf_counter() - started, ".2f"), flush=True)
     return latest
 
 
@@ -184,128 +195,58 @@ def aliases_from_cell_values(name, cas_number):
     return aliases
 
 
-def upsert_ingredient(cur, schema, defaults, ingredient_cache, name):
-    clean_name = re.sub(r"\s+", " ", (name or "").strip())
-    slug = make_slug(clean_name)
-    if not slug:
-        return None, "skipped"
-    if slug in ingredient_cache:
-        return ingredient_cache[slug], "existing"
-
-    cur.execute("SELECT * FROM active_ingredients WHERE slug = %s LIMIT 1", (slug,))
-    existing = cur.fetchone()
-    cas_match = CAS_RE.search(clean_name)
-    cas_number = cas_match.group(0) if cas_match else None
-    if existing:
-        ingredient_id = existing["ingredient_id"]
-        updates = {}
-        if cas_number and "cas_number" in schema.columns["active_ingredients"] and not existing.get("cas_number"):
-            updates["cas_number"] = cas_number
-        alias_spec = schema.columns["active_ingredients"].get("aliases")
-        if alias_spec:
-            old_aliases = list(alias_values(existing.get("aliases")))
-            additions = aliases_from_cell_values(clean_name, cas_number)
-            merged_aliases = list(dict.fromkeys(old_aliases + additions))
-            merged = merge_alias_value(existing.get("aliases"), additions, alias_spec)
-            if merged_aliases != old_aliases:
-                updates["aliases"] = merged
-        if updates:
-            assignments = sql.SQL(", ").join(
-                sql.SQL("{} = %s").format(sql.Identifier(column)) for column in updates)
-            cur.execute(sql.SQL("UPDATE active_ingredients SET {} WHERE ingredient_id = %s").format(assignments),
-                        list(updates.values()) + [ingredient_id])
-        ingredient_cache[slug] = ingredient_id
-        return ingredient_id, "updated" if updates else "existing"
-
-    values = {"slug": slug, "standard_name_en": clean_name[:100]}
-    if "cas_number" in schema.columns["active_ingredients"]:
-        values["cas_number"] = cas_number
-    if "is_banned_in_vn" in schema.columns["active_ingredients"]:
-        values["is_banned_in_vn"] = False
-    alias_spec = schema.columns["active_ingredients"].get("aliases")
-    if alias_spec:
-        values["aliases"] = merge_alias_value(None, aliases_from_cell_values(clean_name, cas_number), alias_spec)
-    ingredient_id = insert_row(cur, "active_ingredients", values, defaults,
-                               conflict_slug=schema.is_unique("active_ingredients", ("slug",)),
-                               returning="ingredient_id")
-    if ingredient_id is None:
-        cur.execute("SELECT ingredient_id FROM active_ingredients WHERE slug = %s", (slug,))
-        row = cur.fetchone()
-        ingredient_id = row["ingredient_id"] if row else None
-    ingredient_cache[slug] = ingredient_id
-    return ingredient_id, "new"
+def id_text(value):
+    return str(value) if value is not None else None
 
 
-def ensure_document(cur, schema, defaults, market, document_number, title, today):
-    cur.execute("SELECT document_id FROM regulatory_documents WHERE market_code = %s AND document_number = %s LIMIT 1",
-                (market, document_number))
-    existing = cur.fetchone()
-    if existing:
-        return existing["document_id"]
-    values = {
-        "market_code": market,
-        "document_number": document_number,
-        "title": title[:450],
-        "published_date": today,
-        "effective_date": today,
-    }
-    if "source_url" in schema.columns["regulatory_documents"]:
-        values["source_url"] = None
-    return insert_row(cur, "regulatory_documents", values, defaults, returning="document_id")
+def bulk_insert(cur, table, rows, columns, returning=(), conflict_sql=None):
+    if not rows:
+        return []
+    statement = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
+        sql.Identifier(table), sql.SQL(", ").join(map(sql.Identifier, columns)))
+    if conflict_sql:
+        statement += sql.SQL(" " + conflict_sql)
+    if returning:
+        statement += sql.SQL(" RETURNING {} ").format(sql.SQL(", ").join(map(sql.Identifier, returning)))
+    values = [tuple(row[column] for column in columns) for row in rows]
+    if returning:
+        return execute_values(cur, statement, values, page_size=500, fetch=True)
+    execute_values(cur, statement, values, page_size=500)
+    return []
 
 
-def upsert_mrl(cur, schema, defaults, ingredient_id, commodity_id, document_id,
-               market, parsed, status, today, footnotes):
-    value, is_lod, is_default = parsed
-    keys = {
-        "ingredient_id": ingredient_id,
-        "commodity_id": commodity_id,
-        "established_by_doc_id": document_id,
-        "market_code": market,
-    }
-    if "valid_from" in schema.columns["mrl_records"]:
-        keys["valid_from"] = today
-    where = sql.SQL(" AND ").join(sql.SQL("{} = %s").format(sql.Identifier(k)) for k in keys)
-    cur.execute(sql.SQL("SELECT {} FROM mrl_records WHERE {} LIMIT 1").format(
-        sql.SQL(", ").join(map(sql.Identifier, schema.primary_key)), where), list(keys.values()))
-    existing = cur.fetchone()
-    values = {
-        "ingredient_id": ingredient_id,
-        "commodity_id": commodity_id,
-        "established_by_doc_id": document_id,
-        "market_code": market,
-        "mrl_value": value,
-        "is_lod": is_lod,
-        "is_default_mrl": is_default,
-        "status": status,
-        "valid_from": today,
-        "market_residue_definition": None,
-        "footnotes": footnotes or "",
-    }
-    values = {key: val for key, val in values.items() if key in schema.columns["mrl_records"]}
-    values = defaults.fill("mrl_records", values)
-    if existing:
-        update_columns = [key for key in values if key not in schema.primary_key and key not in keys]
-        if update_columns:
-            assignments = sql.SQL(", ").join(
-                sql.SQL("{} = %s").format(sql.Identifier(key)) for key in update_columns)
-            where_pk = sql.SQL(" AND ").join(
-                sql.SQL("{} = %s").format(sql.Identifier(key)) for key in schema.primary_key)
-            params = [values[key] for key in update_columns] + [existing[key] for key in schema.primary_key]
-            cur.execute(sql.SQL("UPDATE mrl_records SET {} WHERE {}").format(assignments, where_pk), params)
-        return "updated" if cur.rowcount else "unchanged"
-    insert_values = dict(values)
-    for key in schema.primary_key:
-        if key in insert_values and key not in keys:
-            # Primary-key UUID defaults are left to PostgreSQL where available.
-            if schema.columns["mrl_records"][key]["column_default"] is not None:
-                insert_values.pop(key)
-    insert_values = defaults.fill("mrl_records", insert_values)
-    statement = sql.SQL("INSERT INTO mrl_records ({}) VALUES ({}) ON CONFLICT DO NOTHING").format(
-        sql.SQL(", ").join(map(sql.Identifier, insert_values)),
-        sql.SQL(", ").join(sql.Placeholder() for _ in insert_values))
-    cur.execute(statement, list(insert_values.values()))
-    return "inserted" if cur.rowcount else "skipped"
+def bulk_update(cur, table, schema, updates):
+    """Batch updates by identical columns; every page contains at most 500 rows."""
+    grouped = defaultdict(list)
+    for pk_values, changes in updates:
+        if changes:
+            grouped[tuple(sorted(changes))].append((pk_values, changes))
+    pk_columns = list(schema.primary_key) if table == "mrl_records" else [
+        "ingredient_id" if table == "active_ingredients" else "document_id"
+    ]
+    for change_columns, items in grouped.items():
+        all_columns = pk_columns + list(change_columns)
+        assignments = sql.SQL(", ").join(
+            sql.SQL("{} = {}").format(
+                sql.Identifier(column),
+                sql.SQL("v.{}::uuid").format(sql.Identifier(column))
+                if schema.columns[table][column]["udt_name"] == "uuid"
+                else sql.SQL("v.{}").format(sql.Identifier(column)))
+            for column in change_columns)
+        join_sql = sql.SQL(" AND ").join(
+            sql.SQL("t.{} = {}").format(
+                sql.Identifier(column),
+                sql.SQL("v.{}::uuid").format(sql.Identifier(column))
+                if schema.columns[table][column]["udt_name"] == "uuid"
+                else sql.SQL("v.{}").format(sql.Identifier(column)))
+            for column in pk_columns)
+        statement = sql.SQL("UPDATE {} AS t SET {} FROM (VALUES %s) AS v ({}) WHERE {}").format(
+            sql.Identifier(table), assignments,
+            sql.SQL(", ").join(map(sql.Identifier, all_columns)), join_sql)
+        values = [tuple(pk_values[column] for column in pk_columns) +
+                  tuple(changes[column] for column in change_columns)
+                  for pk_values, changes in items]
+        execute_values(cur, statement, values, page_size=500)
 
 
 def workbook_rows(path):
@@ -329,19 +270,118 @@ def workbook_rows(path):
             yield sheet.title, header_row, row_number, re.sub(r"\s+", " ", name).strip(), row, market_columns
 
 
+def workbook_row_slugs(excel_rows):
+    """Give repeated names stable per-row slugs so DB uniqueness cannot collapse them."""
+    occurrences = Counter()
+    result = {}
+    for sheet_name, _, row_number, ingredient, _, _ in excel_rows:
+        crop = sheet_name.strip()
+        base_slug = make_slug(ingredient)
+        key = (crop, base_slug)
+        occurrence = occurrences[key]
+        occurrences[key] += 1
+        result[(crop, row_number)] = (base_slug if occurrence == 0 else
+                                      base_slug + "-excel-row-" + str(row_number))
+    return result
+
+
+MANGO_US_EXPECTED = {
+    "Carfentrazone-ethyl": "0.1", "Cyantraniliprole": "0.7", "Cyprodinil": "1.2",
+    "Cyromazine": "0.5", "Chlorantraniliprole": "4.0", "Chlorothalonil": "1.0",
+    "DDT/DDE/TDE": "0.2", "Dichlorvos And Naled": "0.5", "Difenoconazole": "0.07",
+    "Endothall": "5.0", "Etofenprox": "5.0", "Etoxazole": "0.2",
+    "Fenpropathrin": "1.0", "Fenpyroximate": "0.6", "Ferbam": "4.0",
+    "Fludioxonil": "8.0", "Fluopyram": "1.0", "Flupyradifurone": "0.6",
+    "Fluridone": "0.1", "Fluxapyroxad": "0.7", "Glufosinate": "0.2", "Glyphosate": "0.2",
+}
+
+
+def expected_name_key(value):
+    text = re.sub(r"\s+", " ", (value or "").casefold().replace("v\u00e0", "and"))
+    text = re.sub(r"\s*[,/]\s*", " and ", text)
+    return normalize_name(text)
+
+
+def workbook_counts(path):
+    counts = Counter()
+    sheet_names = []
+    mango_us = {}
+    total_rows = 0
+    for sheet_name, _, _, name, row, market_columns in workbook_rows(path):
+        total_rows += 1
+        clean_sheet_name = sheet_name.strip()
+        if clean_sheet_name not in sheet_names:
+            sheet_names.append(clean_sheet_name)
+        for index, market in market_columns.items():
+            if index >= len(row):
+                continue
+            parsed = parse_mrl(row[index])
+            if parsed is None:
+                continue
+            counts[(clean_sheet_name, market)] += 1
+            if clean_sheet_name == "MANGO" and market == "US":
+                mango_us[expected_name_key(name)] = (name, parsed[0], parsed[1], parsed[2])
+    return counts, sheet_names, mango_us, total_rows
+
+
+def check_mango_us_samples(samples):
+    missing = []
+    for expected_name, expected_value in MANGO_US_EXPECTED.items():
+        key = expected_name_key(expected_name)
+        candidates = [row for name_key, row in samples.items()
+                      if name_key == key or name_key.startswith(key)]
+        if not candidates or all(value != Decimal(expected_value) or is_default for _, value, _, is_default in candidates):
+            missing.append(expected_name)
+    return missing
+
+
+def load_db_cache(cur, markets, commodity_ids, pending):
+    cur.execute("SELECT * FROM active_ingredients")
+    active_rows = cur.fetchall()
+    active_by_slug = {row["slug"]: row for row in active_rows}
+    cur.execute("SELECT * FROM regulatory_documents")
+    document_rows = cur.fetchall()
+    documents = {(row["market_code"], row["document_number"]): row for row in document_rows}
+    ingredient_ids = sorted({id_text(active_by_slug[record["slug"]]["ingredient_id"])
+                             for record in pending.values() if record["slug"] in active_by_slug})
+    selected_commodity_ids = sorted({id_text(value) for value in commodity_ids if value})
+    if ingredient_ids and selected_commodity_ids:
+        cur.execute("""
+            SELECT * FROM mrl_records
+            WHERE ingredient_id = ANY(%s::uuid[])
+              AND commodity_id = ANY(%s::uuid[])
+              AND market_code = ANY(%s)
+        """, (ingredient_ids, selected_commodity_ids, sorted(markets)))
+        mrl_rows = cur.fetchall()
+    else:
+        mrl_rows = []
+    mrl_by_combo = defaultdict(list)
+    mrl_by_source = defaultdict(list)
+    for row in mrl_rows:
+        key = (id_text(row["ingredient_id"]), id_text(row["commodity_id"]), row["market_code"])
+        mrl_by_combo[key].append(row)
+        source_key = (id_text(row["commodity_id"]), row["market_code"],
+                      id_text(row.get("established_by_doc_id")), row.get("footnotes"))
+        if row.get("footnotes"):
+            mrl_by_source[source_key].append(row)
+    return active_by_slug, documents, mrl_by_combo, mrl_by_source
+
+
 def import_workbook(path, dry_run=False):
     path = Path(path)
     if not path.is_file() or path.suffix.lower() != ".xlsx":
         raise ValueError("Workbook path must point to an existing .xlsx file")
+    run_started = time.perf_counter()
     today = dt.date.today()
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
     document_prefix = "EXCEL-MRL-" + digest
     counts = defaultdict(Counter)
-    match_report = defaultdict(Counter)
-    ingredient_totals = Counter()
-    samples = []
+    conflict_samples = []
+    match_report = {}
+    sample_rows = []
+    pending = {}
+    sheet_names = []
     total_rows = 0
-
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -351,118 +391,380 @@ def import_workbook(path, dry_run=False):
                 raise ValueError("Schema errors: " + "; ".join(schema.errors))
             policy = status_policy(cur, schema)
             defaults = RequiredDefaults(schema, cur, today)
-            matcher, commodity_rows = get_commodity_matcher(cur, schema)
-            commodity_names = {r["commodity_id"]: (r.get("name_en") or r.get("name_vi")) for r in commodity_rows}
-            eu_xml_values = latest_eu_xml_values(matcher)
-            print("EU XML current value keys " + str(len(eu_xml_values)), flush=True)
-            crop_ids = {}
-            for sheet_name in openpyxl.load_workbook(path, read_only=True, data_only=True).sheetnames:
-                crop = sheet_name.strip()
-                commodity_id, method = resolve_commodity(matcher, crop)
-                crop_ids[sheet_name] = commodity_id
-                match_report[crop][method] += 1
-                if commodity_id:
-                    print("CROP MATCH " + crop + " -> " + str(commodity_names.get(commodity_id)) + " (" + method + ")", flush=True)
-                else:
-                    print("CROP UNMATCHED " + crop, flush=True)
 
-            ingredients = {}
-            docs = {}
-            for sheet_name, header_row, row_number, ingredient_name, row, market_columns in workbook_rows(path):
-                total_rows += 1
-                commodity_id = crop_ids.get(sheet_name)
-                populated = [(market, row[index] if index < len(row) else None)
-                             for index, market in market_columns.items()]
-                for market, raw_value in populated:
-                    if raw_value is None or (isinstance(raw_value, str) and raw_value.strip().upper() in EMPTY_VALUES):
+            step_started = time.perf_counter()
+            matcher, commodity_rows = get_commodity_matcher(cur, schema)
+            commodity_names = {id_text(row["commodity_id"]): (row.get("name_en") or row.get("name_vi"))
+                               for row in commodity_rows}
+            crop_ids = {}
+            for crop_name in ("MANGO", "DRAGON FRUIT", "BANANAS", "PINEAPPLE", "SEEDLESS LIME"):
+                commodity_id, method = resolve_commodity(matcher, crop_name)
+                crop_ids[crop_name] = id_text(commodity_id)
+                match_report[crop_name] = {"method": method, "commodity": commodity_names.get(id_text(commodity_id))}
+            print("STEP load_commodity_cache rows=" + str(len(commodity_rows)) +
+                  " elapsed_seconds=" + format(time.perf_counter() - step_started, ".2f"), flush=True)
+            print("CROP MATCHES " + json.dumps(match_report, ensure_ascii=True), flush=True)
+
+            eu_xml_values = latest_eu_xml_values(matcher)
+
+            step_started = time.perf_counter()
+            market_support = {market: schema.accepts(cur, "mrl_records", "market_code", market)
+                              for market in MARKET_ALIASES.values()}
+            excel_rows = list(workbook_rows(path))
+            total_rows = len(excel_rows)
+            seen_mrl_keys = set()
+            row_slugs = workbook_row_slugs(excel_rows)
+            for sheet_name, _, row_number, ingredient, row, market_columns in excel_rows:
+                crop = sheet_name.strip()
+                if crop not in sheet_names:
+                    sheet_names.append(crop)
+                commodity_id = crop_ids.get(crop)
+                if not commodity_id:
+                    raise ValueError("No commodity match for Excel sheet " + crop)
+                for index, market in market_columns.items():
+                    if index >= len(row):
                         continue
-                    parsed = parse_mrl(raw_value)
-                    market_counts = counts[market]
-                    market_counts["read"] += 1
+                    parsed = parse_mrl(row[index])
                     if parsed is None:
-                        market_counts["skipped"] += 1
                         continue
-                    if not commodity_id:
-                        market_counts["skipped"] += 1
-                        continue
-                    if not schema.accepts(cur, "mrl_records", "market_code", market):
-                        market_counts["skipped"] += 1
-                        print("SKIP unsupported market " + market + " at " + sheet_name + "!" + str(row_number), flush=True)
+                    counts[(crop, market)]["excel_count"] += 1
+                    if not market_support.get(market, False):
+                        counts[(crop, market)]["skipped_unsupported_market"] += 1
                         continue
                     if market == "EU":
-                        eu_key = (commodity_id, make_slug(eu_ingredient_name(ingredient_name)))
-                        xml_value = eu_xml_values.get(eu_key)
+                        xml_key = (commodity_id, make_slug(eu_ingredient_name(ingredient)))
+                        xml_value = eu_xml_values.get(xml_key)
                         if xml_value is not None:
-                            market_counts["eu_xml_preserved"] += 1
+                            counts[(crop, market)]["eu_xml_preserved"] += 1
                             if parsed[0] not in xml_value["values"]:
-                                market_counts["eu_xml_conflict"] += 1
-                                if market_counts["eu_xml_conflict"] <= 20:
-                                    print("EU XML VALUE CONFLICT; preserving XML value: " + json.dumps({
-                                        "sheet": sheet_name, "row": row_number, "ingredient": ingredient_name,
-                                        "excel": str(parsed[0]), "xml_values": sorted(str(x) for x in xml_value["values"]),
-                                        "xml_valid_from": str(xml_value["valid_from"]), "xml_source": xml_value["source"],
-                                    }, ensure_ascii=True), flush=True)
+                                counts[(crop, market)]["eu_xml_conflict"] += 1
+                                if len(conflict_samples) < 15:
+                                    conflict_samples.append({
+                                        "crop": crop, "row": row_number, "ingredient": ingredient,
+                                        "excel": str(parsed[0]), "xml": sorted(str(x) for x in xml_value["values"]),
+                                    })
                             continue
-                    ingredient_id, ingredient_change = upsert_ingredient(
-                        cur, schema, defaults, ingredients, ingredient_name)
-                    if not ingredient_id:
-                        market_counts["skipped"] += 1
+                    slug = row_slugs[(crop, row_number)]
+                    if not slug:
+                        counts[(crop, market)]["skipped_empty_name"] += 1
                         continue
-                    market_counts["ingredients_" + ingredient_change] += 1
-                    if ingredient_change in ("new", "updated"):
-                        ingredient_totals[ingredient_change] += 1
-                    document_number = document_prefix + "-" + market
-                    if market not in docs:
-                        docs[market] = ensure_document(cur, schema, defaults, market,
-                                                       document_number,
-                                                       "MRL export workbook " + path.name + " [" + market + "]", today)
-                    status = policy["active"]
-                    record_status = upsert_mrl(cur, schema, defaults, ingredient_id, commodity_id,
-                                               docs[market], market, parsed, status, today,
-                                               "Source: " + path.name + "; sheet: " + sheet_name +
-                                               "; row: " + str(row_number) if parsed[2] else "")
-                    market_counts[record_status] += 1
-                    if len(samples) < 10:
-                        samples.append({"ingredient": ingredient_name, "commodity": commodity_names.get(commodity_id),
-                                        "market": market, "mrl_value": str(parsed[0]),
-                                        "is_lod": parsed[1], "status": status})
-            print("TOTAL ROWS READ " + str(total_rows), flush=True)
-            print("INGREDIENT TOTALS " + json.dumps(dict(ingredient_totals), ensure_ascii=True), flush=True)
-            print("MARKET COUNTS " + json.dumps({key: dict(value) for key, value in sorted(counts.items())}, ensure_ascii=True), flush=True)
-            print("CROP MATCHES " + json.dumps({key: dict(value) for key, value in sorted(match_report.items())}, ensure_ascii=True), flush=True)
-            print("SAMPLE IMPORT ROWS " + json.dumps(samples, ensure_ascii=True), flush=True)
+                    key = (slug, commodity_id, market, row_number)
+                    duplicate_key = (make_slug(ingredient), commodity_id, market)
+                    is_duplicate = duplicate_key in seen_mrl_keys
+                    seen_mrl_keys.add(duplicate_key)
+                    record = {"slug": slug, "name": ingredient, "commodity_id": commodity_id,
+                              "market": market, "parsed": parsed, "crop": crop, "row": row_number,
+                              "duplicate": is_duplicate}
+                    pending[key] = record
+            print("STEP excel_read sheets=" + str(len(sheet_names)) + " rows=" + str(total_rows) +
+                  " valid_mrl_cells=" + str(sum(x["excel_count"] for x in counts.values())) +
+                  " elapsed_seconds=" + format(time.perf_counter() - step_started, ".2f"), flush=True)
+            print("AUS handling=" + ("stored in Neon; frontend currently has no AUS market selector"
+                                     if market_support.get("AUS") else
+                                     "skipped because Neon schema does not accept AUS"), flush=True)
+
+            step_started = time.perf_counter()
+            markets = {record["market"] for record in pending.values()}
+            active_by_slug, documents, mrl_by_combo, mrl_by_source = load_db_cache(
+                cur, markets, crop_ids.values(), pending)
+            print("STEP load_db_cache active_ingredients=" + str(len(active_by_slug)) +
+                  " regulatory_documents=" + str(len(documents)) +
+                  " mrl_records=" + str(sum(len(rows) for rows in mrl_by_combo.values())) +
+                  " elapsed_seconds=" + format(time.perf_counter() - step_started, ".2f"), flush=True)
+
+            step_started = time.perf_counter()
+            ingredient_inputs = {}
+            for record in pending.values():
+                ingredient_inputs.setdefault(record["slug"], record["name"])
+            ingredient_new = []
+            ingredient_updates = []
+            for slug, name in ingredient_inputs.items():
+                cas_match = CAS_RE.search(name)
+                cas_number = cas_match.group(0) if cas_match else None
+                additions = aliases_from_cell_values(name, cas_number)
+                existing = active_by_slug.get(slug)
+                if existing:
+                    changes = {}
+                    if cas_number and "cas_number" in schema.columns["active_ingredients"] and not existing.get("cas_number"):
+                        changes["cas_number"] = cas_number
+                    alias_spec = schema.columns["active_ingredients"].get("aliases")
+                    if alias_spec:
+                        old_aliases = list(alias_values(existing.get("aliases")))
+                        merged_aliases = list(dict.fromkeys(old_aliases + additions))
+                        if merged_aliases != old_aliases:
+                            changes["aliases"] = merge_alias_value(existing.get("aliases"), additions, alias_spec)
+                    if changes:
+                        ingredient_updates.append(({"ingredient_id": existing["ingredient_id"]}, changes))
+                        existing.update(changes)
+                else:
+                    values = {"slug": slug, "standard_name_en": name[:100]}
+                    if "cas_number" in schema.columns["active_ingredients"]:
+                        values["cas_number"] = cas_number
+                    if "is_banned_in_vn" in schema.columns["active_ingredients"]:
+                        values["is_banned_in_vn"] = False
+                    alias_spec = schema.columns["active_ingredients"].get("aliases")
+                    if alias_spec:
+                        values["aliases"] = merge_alias_value(None, additions, alias_spec)
+                    ingredient_new.append(defaults.fill("active_ingredients", values))
+            bulk_update(cur, "active_ingredients", schema, ingredient_updates)
+            ingredient_returning = ("ingredient_id", "slug")
+            ingredient_conflict = "ON CONFLICT (slug) DO NOTHING" if schema.is_unique("active_ingredients", ("slug",)) else None
+            inserted_ingredients = bulk_insert(cur, "active_ingredients", ingredient_new,
+                                               list(ingredient_new[0]) if ingredient_new else [],
+                                               ingredient_returning, ingredient_conflict)
+            for row in inserted_ingredients:
+                active_by_slug[row["slug"]] = row
+            # A concurrent insert is prevented by the advisory lock; refresh any conflict rows in one query.
+            missing_slugs = [slug for slug in ingredient_inputs if slug not in active_by_slug]
+            if missing_slugs:
+                cur.execute("SELECT * FROM active_ingredients WHERE slug = ANY(%s)", (missing_slugs,))
+                active_by_slug.update({row["slug"]: row for row in cur.fetchall()})
+            print("STEP active_ingredients_upsert new=" + str(len(inserted_ingredients)) +
+                  " updated=" + str(len(ingredient_updates)) + " elapsed_seconds=" +
+                  format(time.perf_counter() - step_started, ".2f"), flush=True)
+
+            step_started = time.perf_counter()
+            docs_needed = sorted({record["market"] for record in pending.values()})
+            doc_new = []
+            doc_id_by_market = {}
+            for market in docs_needed:
+                number = document_prefix + "-" + market
+                existing = documents.get((market, number))
+                if existing:
+                    doc_id_by_market[market] = existing["document_id"]
+                    continue
+                values = {"market_code": market, "document_number": number,
+                          "title": "MRL export workbook " + path.name + " [" + market + "]",
+                          "published_date": today, "effective_date": today}
+                if "source_url" in schema.columns["regulatory_documents"]:
+                    values["source_url"] = None
+                doc_new.append(defaults.fill("regulatory_documents", values))
+            doc_conflict = ("ON CONFLICT (market_code, document_number) DO NOTHING"
+                            if schema.is_unique("regulatory_documents", ("market_code", "document_number")) else None)
+            inserted_docs = bulk_insert(cur, "regulatory_documents", doc_new,
+                                        list(doc_new[0]) if doc_new else [],
+                                        ("document_id", "market_code", "document_number"), doc_conflict)
+            for row in inserted_docs:
+                documents[(row["market_code"], row["document_number"])] = row
+                doc_id_by_market[row["market_code"]] = row["document_id"]
+            for market in docs_needed:
+                number = document_prefix + "-" + market
+                found = documents.get((market, number))
+                if found:
+                    doc_id_by_market[market] = found["document_id"]
+            if len(doc_id_by_market) != len(docs_needed):
+                raise ValueError("Failed to resolve all batched regulatory document ids")
+            print("STEP regulatory_documents_upsert new=" + str(len(inserted_docs)) +
+                  " reused=" + str(len(docs_needed) - len(inserted_docs)) + " elapsed_seconds=" +
+                  format(time.perf_counter() - step_started, ".2f"), flush=True)
+
+            step_started = time.perf_counter()
+            mrl_updates = []
+            mrl_inserts = []
+            mrl_duplicate_ids = []
+            commodity_id_values = {id_text(row["commodity_id"]): row["commodity_id"] for row in commodity_rows}
+            broad_unique = schema.is_unique("mrl_records", ("ingredient_id", "commodity_id", "market_code"))
+            for record in pending.values():
+                ingredient_id = active_by_slug[record["slug"]]["ingredient_id"]
+                commodity_id = commodity_id_values[record["commodity_id"]]
+                market = record["market"]
+                doc_id = doc_id_by_market[market]
+                value, is_lod, is_default = record["parsed"]
+                source_tag = "Workbook source: " + path.name + "; sheet: " + record["crop"] + "; row: " + str(record["row"])
+                values = {
+                    "ingredient_id": ingredient_id, "commodity_id": commodity_id,
+                    "established_by_doc_id": doc_id, "market_code": market,
+                    "mrl_value": value, "is_lod": is_lod, "is_default_mrl": is_default,
+                    "status": policy["past"] if record["duplicate"] else policy["active"], "valid_from": today,
+                    "market_residue_definition": None,
+                    "footnotes": source_tag,
+                }
+                values = defaults.fill("mrl_records", {
+                    key: value for key, value in values.items() if key in schema.columns["mrl_records"]
+                })
+                combo = (id_text(ingredient_id), record["commodity_id"], market)
+                existing_rows = mrl_by_combo.get(combo, [])
+                exact = next((row for row in existing_rows
+                              if id_text(row.get("established_by_doc_id")) == id_text(doc_id)
+                              and row.get("footnotes") == source_tag), None)
+                if exact is None and record["duplicate"]:
+                    source_key = (id_text(commodity_id), market, id_text(doc_id), source_tag)
+                    source_matches = mrl_by_source.get(source_key, [])
+                    exact = next((row for row in source_matches
+                                  if id_text(row.get("ingredient_id")) == id_text(ingredient_id)),
+                                 source_matches[0] if source_matches else None)
+                    if exact is not None:
+                        mrl_duplicate_ids.extend(row[schema.primary_key[0]] for row in source_matches
+                                                 if row is not exact)
+                active = [row for row in existing_rows if str(row.get("status", "")).lower() == policy["active"]]
+                chosen = exact or (max(active, key=lambda r: str(r.get("valid_from") or "")) if active else None)
+                if chosen is None and broad_unique and existing_rows:
+                    chosen = max(existing_rows, key=lambda r: str(r.get("valid_from") or ""))
+                if chosen:
+                    changes = {key: val for key, val in values.items() if key not in schema.primary_key}
+                    pk_values = {key: chosen[key] for key in schema.primary_key}
+                    mrl_updates.append((pk_values, changes))
+                    if not record["duplicate"]:
+                        for other in active:
+                            if other is chosen:
+                                continue
+                            mrl_updates.append(({key: other[key] for key in schema.primary_key},
+                                                {"status": policy["past"]}))
+                    counts[(record["crop"], market)]["updated"] += 1
+                else:
+                    insert_values = dict(values)
+                    for pk_col in schema.primary_key:
+                        spec = schema.columns["mrl_records"][pk_col]
+                        if pk_col not in ("ingredient_id", "commodity_id", "established_by_doc_id") and spec["column_default"] is not None:
+                            insert_values.pop(pk_col, None)
+                    mrl_inserts.append(insert_values)
+                    counts[(record["crop"], market)]["added"] += 1
+                if len(sample_rows) < 10:
+                    sample_rows.append({"ingredient": record["name"], "commodity": commodity_names.get(record["commodity_id"]),
+                                        "market": market, "mrl_value": str(value), "is_lod": is_lod,
+                                        "status": policy["active"]})
+            bulk_update(cur, "mrl_records", schema, mrl_updates)
+            if mrl_duplicate_ids:
+                delete_sql = sql.SQL("DELETE FROM {} WHERE {} = ANY(%s)").format(
+                    sql.Identifier("mrl_records"), sql.Identifier(schema.primary_key[0]))
+                cur.execute(delete_sql, (mrl_duplicate_ids,))
+            mrl_cols = list(mrl_inserts[0]) if mrl_inserts else []
+            pk_return = tuple(schema.primary_key)
+            inserted_mrl = bulk_insert(cur, "mrl_records", mrl_inserts, mrl_cols, pk_return, "ON CONFLICT DO NOTHING")
+            if len(inserted_mrl) < len(mrl_inserts):
+                print("WARNING MRL batch conflicts=" + str(len(mrl_inserts) - len(inserted_mrl)), flush=True)
+            print("STEP mrl_records_upsert added=" + str(len(inserted_mrl)) +
+                  " updated=" + str(len(mrl_updates)) + " elapsed_seconds=" +
+                  format(time.perf_counter() - step_started, ".2f"), flush=True)
+
+            conflicts = sum(value["eu_xml_conflict"] for value in counts.values())
+            print("EU XML summary conflicts=" + str(conflicts) + " preserved=" +
+                  str(sum(value["eu_xml_preserved"] for value in counts.values())) +
+                  " samples=" + json.dumps(conflict_samples, ensure_ascii=True), flush=True)
+            print("TOTAL EXCEL ROWS READ " + str(total_rows), flush=True)
+            print("CROP MATCHES " + json.dumps(match_report, ensure_ascii=True), flush=True)
+            print("MARKET COUNTS " + json.dumps({f"{crop}/{market}": dict(value)
+                  for (crop, market), value in sorted(counts.items())}, ensure_ascii=True), flush=True)
+            print("SAMPLE IMPORT ROWS " + json.dumps(sample_rows, ensure_ascii=True), flush=True)
         if dry_run:
             conn.rollback()
-            print("DRY RUN: transaction rolled back", flush=True)
+            print("STEP rollback elapsed_seconds=" + format(time.perf_counter() - run_started, ".2f"), flush=True)
         else:
             conn.commit()
-            print("COMMIT complete", flush=True)
+            print("STEP commit elapsed_seconds=" + format(time.perf_counter() - run_started, ".2f"), flush=True)
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-    return total_rows, counts
+    return counts, digest
 
 
-def print_neon_counts():
+def print_verification_table(path, digest):
+    path = Path(path)
+    excel_counts, _, excel_mango, _ = workbook_counts(path)
+    missing_excel = check_mango_us_samples(excel_mango)
+    if missing_excel:
+        print("MANGO/US Excel sample failures: " + ", ".join(missing_excel), flush=True)
+        raise ValueError("MANGO/US expected Excel sample values are missing")
+    prefix = "EXCEL-MRL-" + digest
+    markets = ("US", "EU", "JP", "CN", "KR", "AUS")
+    crops = ("MANGO", "DRAGON FRUIT", "BANANAS", "PINEAPPLE", "SEEDLESS LIME")
+    neon_counts = Counter()
+    crop_ids = {}
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            for table in ("commodities", "active_ingredients", "regulatory_documents", "mrl_records"):
-                cur.execute(sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table)))
-                print("NEON " + table + " rows " + str(cur.fetchone()["n"]), flush=True)
-            cur.execute("SELECT market_code, count(*) AS n FROM mrl_records GROUP BY market_code ORDER BY market_code")
+            schema = introspect_schema(cur)
+            matcher, commodity_rows = get_commodity_matcher(cur, schema)
+            for crop in crops:
+                crop_ids[crop] = id_text(resolve_commodity(matcher, crop)[0])
+            doc_numbers = [prefix + "-" + market for market in markets]
+            cur.execute("""
+                SELECT mr.commodity_id::text AS commodity_id, mr.market_code,
+                       count(*) AS n
+                FROM mrl_records mr
+                JOIN regulatory_documents rd ON rd.document_id = mr.established_by_doc_id
+                WHERE mr.commodity_id::text = ANY(%s) AND mr.market_code = ANY(%s)
+                  AND (rd.document_number = ANY(%s) OR mr.market_code = 'EU')
+                GROUP BY mr.commodity_id, mr.market_code
+            """, ([value for value in crop_ids.values() if value], list(markets), doc_numbers))
             for row in cur.fetchall():
-                print("NEON mrl_records market " + str(row["market_code"]) + " rows " + str(row["n"]), flush=True)
+                neon_counts[(row["commodity_id"], row["market_code"])] = row["n"]
+            cur.execute("""
+                SELECT ai.standard_name_en, mr.mrl_value, mr.is_default_mrl
+                FROM mrl_records mr
+                JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
+                JOIN regulatory_documents rd ON rd.document_id = mr.established_by_doc_id
+                WHERE rd.document_number = %s AND mr.market_code = 'US'
+                  AND mr.commodity_id::text = %s
+            """, (prefix + "-US", crop_ids["MANGO"]))
+            neon_sample_rows = cur.fetchall()
+            neon_samples = {expected_name_key(row["standard_name_en"]):
+                            (row["standard_name_en"], Decimal(str(row["mrl_value"])),
+                             bool(row["is_default_mrl"])) for row in neon_sample_rows}
     finally:
         conn.close()
+
+    render_counts = {}
+    base_url = os.environ.get("RENDER_API_URL", "https://agrimrls.onrender.com/api/v1").rstrip("/")
+    for crop in crops:
+        commodity_id = crop_ids[crop]
+        if not commodity_id:
+            continue
+        params = urlencode({"markets": ",".join(markets), "only_regulated": "false"})
+        try:
+            with urlopen(base_url + "/commodities/" + commodity_id + "/matrix?" + params, timeout=25) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            for market in markets:
+                render_counts[(crop, market)] = sum(
+                    1 for row in payload.get("rows", [])
+                    if row.get("markets", {}).get(market) is not None and (
+                        market == "EU" or
+                        (row["markets"][market].get("document") or {}).get("number") == prefix + "-" + market
+                    )
+                )
+        except Exception as exc:
+            for market in markets:
+                render_counts[(crop, market)] = "ERR:" + type(exc).__name__
+
+    print("SHEET | MARKET | EXCEL_COUNT | NEON_COUNT | RENDER_COUNT", flush=True)
+    failures = []
+    for crop in crops:
+        for market in markets:
+            excel_count = excel_counts[(crop, market)]
+            neon_count = neon_counts[(crop_ids[crop], market)] if crop_ids[crop] else 0
+            render_count = "N/A (UI no AUS)" if market == "AUS" else render_counts.get((crop, market), 0)
+            print(f"{crop} | {market} | {excel_count} | {neon_count} | {render_count}", flush=True)
+            if market != "EU" and market != "AUS" and excel_count and neon_count != excel_count:
+                failures.append(f"{crop}/{market}: Excel={excel_count} Neon={neon_count}")
+            if market != "EU" and market != "AUS" and excel_count and isinstance(render_count, int) \
+                    and render_count != excel_count:
+                failures.append(f"{crop}/{market}: Excel={excel_count} Render={render_count}")
+    print("MANGO/US expected=61 actual_excel=" + str(excel_counts[("MANGO", "US")]) +
+          " neon=" + str(neon_counts[(crop_ids["MANGO"], "US")]), flush=True)
+    if excel_counts[("MANGO", "US")] != 61:
+        failures.append("MANGO/US Excel count is not 61")
+    if neon_counts[(crop_ids["MANGO"], "US")] != 61:
+        failures.append("MANGO/US Neon count is not 61")
+    mango_render_count = render_counts.get(("MANGO", "US"), 0)
+    if mango_render_count != 61:
+        failures.append("MANGO/US Render count is not 61: " + str(mango_render_count))
+    for name, expected in MANGO_US_EXPECTED.items():
+        key = expected_name_key(name)
+        matches = [row for row_key, row in neon_samples.items() if row_key == key or row_key.startswith(key)]
+        if not matches or all(value != Decimal(expected) or is_default for _, value, is_default in matches):
+            print("MANGO/US Neon sample missing or wrong: " + name + " expected=" + expected, flush=True)
+            failures.append("MANGO/US Neon sample missing or wrong: " + name)
+    if failures:
+        raise ValueError("Verification count failures: " + "; ".join(failures))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--file", default=None, help="Workbook path inside data/")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args(argv)
     data_dir = Path(__file__).resolve().parent / "data"
     if args.file:
@@ -482,7 +784,13 @@ def main(argv=None):
         if len(files) != 1:
             parser.error("Expected exactly one .xlsx in data/ or pass --file")
         path = files[0]
-    import_workbook(path, args.dry_run)
+    if args.verify_only:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        print_verification_table(path, digest)
+        return
+    _, digest = import_workbook(path, args.dry_run)
+    if not args.dry_run:
+        print_verification_table(path, digest)
 
 
 if __name__ == "__main__":

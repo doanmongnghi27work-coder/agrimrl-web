@@ -1,11 +1,16 @@
 import unittest
+from unittest.mock import patch
 from decimal import Decimal
 from pathlib import Path
 
 import openpyxl
 
 from import_eu_xml import CommodityMatcher
-from import_mrl_excel import find_header, parse_mrl, resolve_commodity, sheet_market_columns
+import import_mrl_excel
+from import_mrl_excel import (
+    check_mango_us_samples, expected_name_key, find_header, parse_mrl,
+    resolve_commodity, sheet_market_columns, workbook_counts,
+)
 
 
 WORKBOOK = Path(__file__).resolve().parents[1] / "data" / "MRL xuất khẩu trái cây tươi.xlsx"
@@ -45,6 +50,61 @@ class ParseMrlTests(unittest.TestCase):
         self.assertEqual(parse_mrl(sheet.cell(6, 5).value), (Decimal("0.01"), False, False))
         self.assertIsNone(parse_mrl(sheet.cell(6, 4).value))
 
+    def test_real_workbook_has_all_61_mango_us_values_and_requested_samples(self):
+        counts, sheet_names, mango_us, _ = workbook_counts(WORKBOOK)
+        self.assertEqual(counts[("MANGO", "US")], 61)
+        self.assertEqual(len(mango_us), 61)
+        self.assertEqual(check_mango_us_samples(mango_us), [])
+        self.assertIn(expected_name_key("DDT/DDE/TDE"), mango_us)
+        self.assertIn(expected_name_key("Dichlorvos And Naled"), mango_us)
+        self.assertTrue(any("sum of" in name.casefold() for name, *_ in mango_us.values()))
+        # Excel stores some values as numeric floats and others as decimal text.
+        self.assertEqual(parse_mrl("0.07"), (Decimal("0.07"), False, False))
+        self.assertEqual(parse_mrl(1.2), (Decimal("1.2"), False, False))
+        self.assertEqual(set(sheet_names), {
+            "MANGO", "DRAGON FRUIT", "BANANAS", "PINEAPPLE", "SEEDLESS LIME",
+        })
+
+    def test_duplicate_ingredient_rows_with_distinct_values_are_present(self):
+        workbook = openpyxl.load_workbook(WORKBOOK, data_only=True)
+        sheet = workbook["DRAGON FRUIT "]
+        rows = [row for row in range(6, sheet.max_row + 1)
+                if sheet.cell(row, 3).value == "Buprofezin"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([parse_mrl(sheet.cell(row, 6).value)[0] for row in rows],
+                         [Decimal("5"), Decimal("0.1")])
+
+    def test_duplicate_names_get_stable_distinct_database_slugs(self):
+        rows = list(import_mrl_excel.workbook_rows(WORKBOOK))
+        slugs = import_mrl_excel.workbook_row_slugs(rows)
+        duplicate = [row for row in rows if row[0].strip() == "DRAGON FRUIT"
+                     and row[3] == "Buprofezin"]
+        self.assertEqual(len(duplicate), 2)
+        first = (duplicate[0][0].strip(), duplicate[0][2])
+        second = (duplicate[1][0].strip(), duplicate[1][2])
+        self.assertNotEqual(slugs[first], slugs[second])
+        self.assertTrue(slugs[second].startswith("buprofezin-excel-row-"))
+
+
+class XmlCacheTests(unittest.TestCase):
+    def test_xml_index_is_built_once_and_lookup_is_by_normalized_key(self):
+        matcher = CommodityMatcher(
+            ["commodity_id", "name_en", "name_vi"],
+            [{"commodity_id": "mango-id", "name_en": "Mango", "name_vi": "Xoai"}],
+        )
+        item = {
+            "name": "Dichlorvos And Naled (sum of)", "mrl": (Decimal("0.5"),),
+            "code": None, "valid_from": __import__("datetime").date(2025, 1, 1),
+            "product_name": "Mangoes",
+        }
+        with patch.object(import_mrl_excel, "input_paths", return_value=["fake.xml"]), \
+             patch.object(import_mrl_excel, "iter_sources", return_value=[("fake.xml", [item])]) as parse:
+            index = import_mrl_excel.latest_eu_xml_values(matcher)
+        self.assertEqual(parse.call_count, 1)
+        key = ("mango-id", import_mrl_excel.make_slug(item["name"]))
+        self.assertEqual(index[key]["values"], {Decimal("0.5")})
+        self.assertIs(index.get(key), index[key])
+
 
 class CommodityMatchingTests(unittest.TestCase):
     def test_crop_matching_uses_existing_multilingual_normalization(self):
@@ -53,6 +113,7 @@ class CommodityMatchingTests(unittest.TestCase):
             [
                 {"commodity_id": "mango-id", "name_en": "Mangoes", "name_vi": "Xoài"},
                 {"commodity_id": "lime-id", "name_en": "Lime", "name_vi": "Chanh không hạt"},
+                {"commodity_id": "herb-lime-id", "name_en": "Lime/linden", "name_vi": None},
                 {"commodity_id": "dragon-id", "name_en": "Dragon Fruit", "name_vi": "Thanh long"},
             ],
         )
