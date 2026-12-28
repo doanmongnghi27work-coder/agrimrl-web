@@ -356,10 +356,15 @@ def load_db_cache(cur, markets, commodity_ids, pending):
     else:
         mrl_rows = []
     mrl_by_combo = defaultdict(list)
+    mrl_by_source = defaultdict(list)
     for row in mrl_rows:
         key = (id_text(row["ingredient_id"]), id_text(row["commodity_id"]), row["market_code"])
         mrl_by_combo[key].append(row)
-    return active_by_slug, documents, mrl_by_combo
+        source_key = (id_text(row["commodity_id"]), row["market_code"],
+                      id_text(row.get("established_by_doc_id")), row.get("footnotes"))
+        if row.get("footnotes"):
+            mrl_by_source[source_key].append(row)
+    return active_by_slug, documents, mrl_by_combo, mrl_by_source
 
 
 def import_workbook(path, dry_run=False):
@@ -460,7 +465,8 @@ def import_workbook(path, dry_run=False):
 
             step_started = time.perf_counter()
             markets = {record["market"] for record in pending.values()}
-            active_by_slug, documents, mrl_by_combo = load_db_cache(cur, markets, crop_ids.values(), pending)
+            active_by_slug, documents, mrl_by_combo, mrl_by_source = load_db_cache(
+                cur, markets, crop_ids.values(), pending)
             print("STEP load_db_cache active_ingredients=" + str(len(active_by_slug)) +
                   " regulatory_documents=" + str(len(documents)) +
                   " mrl_records=" + str(sum(len(rows) for rows in mrl_by_combo.values())) +
@@ -555,6 +561,7 @@ def import_workbook(path, dry_run=False):
             step_started = time.perf_counter()
             mrl_updates = []
             mrl_inserts = []
+            mrl_duplicate_ids = []
             commodity_id_values = {id_text(row["commodity_id"]): row["commodity_id"] for row in commodity_rows}
             broad_unique = schema.is_unique("mrl_records", ("ingredient_id", "commodity_id", "market_code"))
             for record in pending.values():
@@ -580,6 +587,15 @@ def import_workbook(path, dry_run=False):
                 exact = next((row for row in existing_rows
                               if id_text(row.get("established_by_doc_id")) == id_text(doc_id)
                               and row.get("footnotes") == source_tag), None)
+                if exact is None and record["duplicate"]:
+                    source_key = (id_text(commodity_id), market, id_text(doc_id), source_tag)
+                    source_matches = mrl_by_source.get(source_key, [])
+                    exact = next((row for row in source_matches
+                                  if id_text(row.get("ingredient_id")) == id_text(ingredient_id)),
+                                 source_matches[0] if source_matches else None)
+                    if exact is not None:
+                        mrl_duplicate_ids.extend(row[schema.primary_key[0]] for row in source_matches
+                                                 if row is not exact)
                 active = [row for row in existing_rows if str(row.get("status", "")).lower() == policy["active"]]
                 chosen = exact or (max(active, key=lambda r: str(r.get("valid_from") or "")) if active else None)
                 if chosen is None and broad_unique and existing_rows:
@@ -608,6 +624,10 @@ def import_workbook(path, dry_run=False):
                                         "market": market, "mrl_value": str(value), "is_lod": is_lod,
                                         "status": policy["active"]})
             bulk_update(cur, "mrl_records", schema, mrl_updates)
+            if mrl_duplicate_ids:
+                delete_sql = sql.SQL("DELETE FROM {} WHERE {} = ANY(%s)").format(
+                    sql.Identifier("mrl_records"), sql.Identifier(schema.primary_key[0]))
+                cur.execute(delete_sql, (mrl_duplicate_ids,))
             mrl_cols = list(mrl_inserts[0]) if mrl_inserts else []
             pk_return = tuple(schema.primary_key)
             inserted_mrl = bulk_insert(cur, "mrl_records", mrl_inserts, mrl_cols, pk_return, "ON CONFLICT DO NOTHING")
