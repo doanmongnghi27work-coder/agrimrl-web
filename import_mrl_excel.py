@@ -113,7 +113,7 @@ def resolve_commodity(matcher, crop_name):
     if commodity_id:
         return commodity_id, method
     variants = {
-        "seedless lime": ("lime", "limes", "seedless limes"),
+        "seedless lime": ("chanh khong hat", "seedless lime", "seedless limes", "lime", "limes"),
         "dragon fruit": ("dragon fruit", "dragon fruits", "pitaya", "pitahaya"),
         "banana": ("banana", "bananas"),
         "pineapple": ("pineapple", "pineapples"),
@@ -364,6 +364,7 @@ def import_workbook(path, dry_run=False):
                 match_report[crop_name] = {"method": method, "commodity": commodity_names.get(id_text(commodity_id))}
             print("STEP load_commodity_cache rows=" + str(len(commodity_rows)) +
                   " elapsed_seconds=" + format(time.perf_counter() - step_started, ".2f"), flush=True)
+            print("CROP MATCHES " + json.dumps(match_report, ensure_ascii=True), flush=True)
 
             eu_xml_values = latest_eu_xml_values(matcher)
 

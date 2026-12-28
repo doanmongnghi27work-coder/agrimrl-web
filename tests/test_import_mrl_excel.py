@@ -102,6 +102,7 @@ class CommodityMatchingTests(unittest.TestCase):
             [
                 {"commodity_id": "mango-id", "name_en": "Mangoes", "name_vi": "Xoài"},
                 {"commodity_id": "lime-id", "name_en": "Lime", "name_vi": "Chanh không hạt"},
+                {"commodity_id": "herb-lime-id", "name_en": "Lime/linden", "name_vi": None},
                 {"commodity_id": "dragon-id", "name_en": "Dragon Fruit", "name_vi": "Thanh long"},
             ],
         )
