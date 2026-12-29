@@ -29,10 +29,21 @@ jobs:
           python-version: '3.11'
       - name: Install importer dependencies
         run: python -m pip install openpyxl psycopg2-binary
-      - name: Compile Python and test the workbook parser
+      - name: Compile Python and run unit tests
         run: |
           python -c "import pathlib, py_compile; files=list(pathlib.Path('.').rglob('*.py')); [py_compile.compile(str(p), doraise=True) for p in files]; print(f'compiled={len(files)}')"
-          python -m unittest discover -s tests -p 'test_import_mrl_excel.py'
+          python -m unittest discover -s tests -v
+      - name: Check EU source audit and save report
+        env:
+          EU_AUDIT_OFFLINE: '1'
+        run: python audit_eu_accuracy.py
+      - name: Upload EU audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eu-audit-report
+          path: eu_audit_report.csv
+          if-no-files-found: warn
       - name: Batch import, commit, and verify Neon and Render
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

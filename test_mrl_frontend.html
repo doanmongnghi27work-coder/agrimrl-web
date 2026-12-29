@@ -151,8 +151,10 @@
       });
 
       const [activeCell, setActiveCell] = useState(null);
-      const [apiError, setApiError] = useState(null);
+      const localFileMessage = "Hãy mở qua server web (http://127.0.0.1:8000 hoặc https://agrimrls.onrender.com).";
+      const [apiError, setApiError] = useState(() => window.location.protocol === "file:" ? localFileMessage : null);
       const [stats, setStats] = useState(null);
+      const [loadAttempt, setLoadAttempt] = useState(0);
 
       // Branch 1: By Active Ingredient
       const [allIngredients, setAllIngredients] = useState([]);
@@ -205,19 +207,18 @@
       useEffect(() => {
         const controller = new AbortController();
         async function initData() {
+          if (window.location.protocol === "file:") return;
           try {
             const [ingRes, commRes, statsRes] = await Promise.all([
               fetch(`${API_BASE}/ingredients/search?q=&limit=3000`, { signal: controller.signal }),
               fetch(`${API_BASE}/commodities`, { signal: controller.signal }),
               fetch(`${API_BASE}/stats`, { signal: controller.signal }),
             ]);
-            if (!ingRes.ok || !commRes.ok) {
-              throw new Error(`HTTP ${ingRes.status}/${commRes.status}`);
+            if (!ingRes.ok || !commRes.ok || !statsRes.ok) {
+              throw new Error(`HTTP ${ingRes.status}/${commRes.status}/${statsRes.status}`);
             }
-            const [ingJson, commJson] = await Promise.all([ingRes.json(), commRes.json()]);
-            if (statsRes.ok) {
-              setStats(await statsRes.json());
-            }
+            const [ingJson, commJson, statsJson] = await Promise.all([ingRes.json(), commRes.json(), statsRes.json()]);
+            setStats(statsJson);
 
             const ingItems = ingJson.items || [];
             setAllIngredients(ingItems);
@@ -246,13 +247,13 @@
           } catch (err) {
             if (err.name !== "AbortError") {
               console.error("Init error:", err);
-              setApiError("Không thể kết nối máy chủ dữ liệu MRL. Vui lòng thử tải lại trang.");
+              setApiError("Không thể tải dữ liệu từ máy chủ MRL. Hãy kiểm tra kết nối rồi thử lại.");
             }
           }
         }
         initData();
         return () => controller.abort();
-      }, []);
+      }, [loadAttempt]);
 
       useEffect(() => {
         setVisibleIngredientCount(120);
@@ -760,7 +761,7 @@
                   </h1>
                 </div>
                 <p className="text-emerald-200 text-xs mt-0.5">
-                  Đối chiếu 8 nông sản chủ lực trên 7 thị trường (VN 75/2025/TT-BNNMT, EU, US EPA, KR MFDS, JP JFCRF, CN GB 2763, Codex)
+                  Tra cứu dư lượng thuốc BVTV trên 7 thị trường xuất khẩu (Việt Nam, EU, Hoa Kỳ, Hàn Quốc, Nhật Bản, Trung Quốc và Codex)
                 </p>
               </div>
 
@@ -804,11 +805,10 @@
                 <span className="font-medium">{apiError}</span>
                 <button
                   type="button"
-                  onClick={() => setApiError(null)}
-                  aria-label="Đóng thông báo lỗi"
-                  className="text-rose-700 hover:text-rose-950 p-1 rounded"
+                  onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                  className="shrink-0 rounded-lg bg-rose-800 px-3 py-1.5 font-bold text-white hover:bg-rose-900"
                 >
-                  <IconClose className="w-3.5 h-3.5" />
+                  Thử lại
                 </button>
               </div>
             )}
@@ -1710,7 +1710,7 @@
 
           {/* Footer with stats & disclaimer */}
           <footer className="no-print bg-white border-t border-slate-200 mt-6">
-            <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
+            <div className="max-w-[1440px] mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-700">
               <div className="space-y-0.5">
                 <div className="font-semibold text-slate-700">
                   AgriMRL — Cổng tra cứu MRL thuốc BVTV xuất khẩu
@@ -1722,16 +1722,16 @@
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-600">
                   Thông tin chỉ mang tính tham khảo cho công tác QA/xuất khẩu; vui lòng đối chiếu công báo chính thức của nước nhập khẩu trước khi xuất lô hàng.
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-slate-700">
                   EU: Dữ liệu mang tính tham khảo; đối chiếu EUR-Lex trước khi xuất khẩu. {" "}
-                  <a className="underline hover:text-emerald-700" href="https://eur-lex.europa.eu/eli/reg/2005/396/oj" target="_blank" rel="noopener noreferrer">EUR-Lex (Reg. 396/2005)</a>
-                  {" · "}<a className="underline hover:text-emerald-700" href="https://food.ec.europa.eu/plants/pesticides/eu-pesticides-database_en" target="_blank" rel="noopener noreferrer">EU Pesticides Database</a>
+                  <a className="font-semibold text-emerald-800 underline hover:text-emerald-950" href="https://eur-lex.europa.eu/eli/reg/2005/396/oj" target="_blank" rel="noopener noreferrer">EUR-Lex (Reg. 396/2005)</a>
+                  {" · "}<a className="font-semibold text-emerald-800 underline hover:text-emerald-950" href="https://food.ec.europa.eu/plants/pesticides/eu-pesticides-database_en" target="_blank" rel="noopener noreferrer">EU Pesticides Database</a>
                 </p>
               </div>
-              <div className="text-[11px] text-slate-400 shrink-0">
+              <div className="text-[11px] text-slate-600 shrink-0">
                 Đơn vị chuẩn: mg/kg (ppm) · Nhấn <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded text-slate-600">Esc</kbd> để đóng chi tiết
               </div>
             </div>
