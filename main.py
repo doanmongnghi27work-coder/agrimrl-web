@@ -406,9 +406,9 @@ async def search_ingredients(
 
 
 def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
-    active_rec = None
-    previous_rec = None
-    upcoming_rec = None
+    active_records = []
+    previous_records = []
+    upcoming_records = []
 
     for r in records_for_cell:
         st = (r.get("status") or "active").lower()
@@ -417,12 +417,21 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
             st = "upcoming"
         if st in ("active", "upcoming") and start:
             st = "upcoming" if str(start)[:10] > date.today().isoformat() else "active"
-        if st == "active" and active_rec is None:
-            active_rec = r
-        elif st == "upcoming" and upcoming_rec is None:
-            upcoming_rec = r
-        elif st in ("superseded", "revoked", "historical", "archived", "replaced", "inactive") and previous_rec is None:
-            previous_rec = r
+        if st == "active":
+            active_records.append(r)
+        elif st == "upcoming":
+            upcoming_records.append(r)
+        elif st in ("superseded", "revoked", "historical", "archived", "replaced", "inactive"):
+            previous_records.append(r)
+
+    def record_date(record):
+        value = record.get("valid_from") or record.get("effective_date")
+        return str(value)[:10] if value else "0000-00-00"
+
+    # Keep the current legal value and the next effective value as separate slots.
+    active_rec = max(active_records, key=record_date, default=None)
+    upcoming_rec = min(upcoming_records, key=record_date, default=None)
+    previous_rec = max(previous_records, key=record_date, default=None)
 
     base = active_rec or upcoming_rec or previous_rec
 
@@ -442,6 +451,7 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
                 "upcoming_doc_title": None,
                 "upcoming_doc_url": None,
                 "upcoming_summary_vi": None,
+                "upcoming_footnotes": None,
                 "unit": "mg/kg",
                 "is_lod": False,
                 "is_default_mrl": False,
@@ -479,6 +489,7 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
         "upcoming_doc_title": upcoming_rec["document_title"] if upcoming_rec else None,
         "upcoming_doc_url": upcoming_rec["source_url"] if upcoming_rec else None,
         "upcoming_summary_vi": upcoming_rec["ai_summary_vi"] if upcoming_rec else None,
+        "upcoming_footnotes": upcoming_rec["footnotes"] if upcoming_rec else None,
         "unit": "mg/kg",
         "is_lod": bool(base["is_lod"]),
         "is_default_mrl": bool(base["is_default_mrl"]),

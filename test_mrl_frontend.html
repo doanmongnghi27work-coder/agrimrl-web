@@ -1835,12 +1835,15 @@
                           {activeCell.upcoming_mrl}{activeCell.upcoming_is_lod ? "*" : ""} mg/kg
                           {activeCell.upcoming_effective_date && (
                             <span className="text-xs font-normal text-amber-700 ml-1.5">
-                              (từ {activeCell.upcoming_effective_date})
+                              · Từ {new Date(`${activeCell.upcoming_effective_date}T00:00:00`).toLocaleDateString("vi-VN")}
                             </span>
                           )}
                         </div>
                         {activeCell.upcoming_doc_number && (
-                          <div className="text-[11px] font-semibold text-amber-800">Văn bản: {activeCell.upcoming_doc_number}</div>
+                          <div className="text-[11px] font-semibold text-amber-800">{activeCell.upcoming_doc_number}</div>
+                        )}
+                        {activeCell.upcoming_footnotes && (
+                          <div className="text-[11px] text-amber-900/80">{activeCell.upcoming_footnotes}</div>
                         )}
                         {activeCell.upcoming_summary_vi && (
                           <div className="text-[11px] text-amber-900/80">{activeCell.upcoming_summary_vi}</div>
