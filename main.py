@@ -1,6 +1,8 @@
 from contextlib import contextmanager
 import os
 import re
+import logging
+from pathlib import Path
 from datetime import date
 import threading
 from typing import Optional
@@ -18,6 +20,7 @@ if not DATABASE_URL:
     raise RuntimeError("Missing DATABASE_URL environment variable.")
 
 app = FastAPI(title="AgriMRL API", version="2.5.0")
+logger = logging.getLogger("agrimrl.api")
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
@@ -107,7 +110,7 @@ def db_session():
 @app.get("/")
 async def serve_frontend():
     return FileResponse(
-        "test_mrl_frontend.html",
+        Path(__file__).resolve().with_name("test_mrl_frontend.html"),
         headers={
             "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
             "Pragma": "no-cache",
@@ -125,7 +128,9 @@ async def health_check():
                 cur.fetchone()
         return {"status": "ok", "db": "connected"}
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}")
+        # Keep connection strings and provider details out of public responses.
+        logger.error("Health check database query failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
 @app.get("/api/v1/stats")
