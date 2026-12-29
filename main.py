@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import os
+import re
 from datetime import date
 import threading
 from typing import Optional
@@ -427,6 +428,16 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
     def record_date(record):
         value = record.get("valid_from") or record.get("effective_date")
         return str(value)[:10] if value else "0000-00-00"
+
+    if m_code == "EU":
+        official = lambda record: bool(re.match(r"^Reg\. \((?:EU|EC)\)",
+                                                 str(record.get("document_number") or "")))
+        official_active = [r for r in active_records if official(r)]
+        official_upcoming = [r for r in upcoming_records if official(r)]
+        if official_active:
+            active_records = official_active
+        if official_upcoming:
+            upcoming_records = official_upcoming
 
     # Keep the current legal value and the next effective value as separate slots.
     active_rec = max(active_records, key=record_date, default=None)

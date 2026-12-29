@@ -33,6 +33,27 @@ class ActiveUpcomingPayloadTests(unittest.TestCase):
         self.assertEqual(cell["upcoming_doc_number"], "Reg. (EU) 2026/1546")
         self.assertEqual(cell["upcoming_footnotes"], "exception note")
 
+    def test_official_eu_value_wins_over_excel_import_date(self):
+        today = date.today()
+        records = [
+            {"status": "active", "valid_from": today,
+             "mrl_value": 0.1, "is_lod": False, "is_default_mrl": False,
+             "document_number": "EXCEL-MRL-db38ed075850a2a9-EU",
+             "market_residue_definition": "A", "footnotes": None,
+             "effective_date": today, "document_title": "Workbook value",
+             "source_url": None, "ai_summary_vi": None},
+            {"status": "active", "valid_from": today - timedelta(days=100),
+             "mrl_value": 0.04, "is_lod": False, "is_default_mrl": False,
+             "document_number": "Reg. (EU) 2025/1234",
+             "market_residue_definition": "A", "footnotes": None,
+             "effective_date": today - timedelta(days=100), "document_title": "EU law",
+             "source_url": "https://eur-lex.europa.eu/eli/reg/2025/1234/oj",
+             "ai_summary_vi": None},
+        ]
+        cell = build_cell_payload(records, "ingredient-id", "EU")
+        self.assertEqual(cell["current_mrl"], 0.04)
+        self.assertEqual(cell["document"]["number"], "Reg. (EU) 2025/1234")
+
 
 if __name__ == "__main__":
     unittest.main()

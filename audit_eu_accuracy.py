@@ -4,6 +4,7 @@ import datetime as dt
 import glob
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -11,6 +12,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 import import_eu_xml as eu
+from db_helper import make_slug
 
 REPORT = os.environ.get("EU_AUDIT_REPORT", "eu_audit_report.csv")
 LIVE_URL = os.environ.get("EU_AUDIT_API_URL", "https://agrimrls.onrender.com/api/v1")
@@ -66,8 +68,44 @@ def mrl_for(records, code, ingredient, document=None):
 
 
 def get_json(url):
-    with urllib.request.urlopen(url, timeout=20) as response:
-        return __import__("json").load(response)
+    last_error = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=35) as response:
+                return __import__("json").load(response)
+        except Exception as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(attempt + 1)
+    raise last_error
+
+
+def parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, (int, Decimal)):
+        return value != 0
+    return str(value).strip().casefold() in {"true", "t", "1", "yes", "y"}
+
+
+def pair_matches(neon, render, xml_value, xml_lod, document_number, valid_from):
+    if not neon or not render:
+        return False
+    try:
+        render_value = Decimal(str(render.get("current_mrl")))
+    except Exception:
+        return False
+    render_document = render.get("document") or {}
+    return (
+        Decimal(str(neon[0])) == xml_value
+        and parse_bool(neon[1]) == xml_lod
+        and render_value == xml_value
+        and parse_bool(render.get("is_lod")) == xml_lod
+        and render_document.get("number") == document_number
+        and str(render.get("valid_from"))[:10] == str(valid_from)
+    )
 
 
 def choose_twenty(records):
@@ -84,14 +122,16 @@ def choose_twenty(records):
     return sorted(chosen.values(), key=lambda r: (r["code"], eu.normalize_name(r["name"])))[:20]
 
 
-def neon_value(cur, commodity_name, ingredient_name):
+def neon_value(cur, commodity_name, ingredient_name, document_number, valid_from):
     cur.execute("""SELECT mr.mrl_value, mr.is_lod, rd.document_number, mr.valid_from
         FROM commodities c JOIN mrl_records mr ON mr.commodity_id = c.commodity_id
         JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
         LEFT JOIN regulatory_documents rd ON rd.document_id = mr.established_by_doc_id
-        WHERE c.name_en = %s AND ai.standard_name_en = %s AND mr.market_code = 'EU'
+        WHERE c.name_en = %s AND ai.slug = %s AND rd.document_number = %s
+          AND mr.valid_from = %s AND mr.market_code = 'EU'
           AND mr.status::text = 'active' AND mr.valid_from <= CURRENT_DATE
-        ORDER BY mr.valid_from DESC LIMIT 1""", (commodity_name, ingredient_name))
+        ORDER BY mr.valid_from DESC LIMIT 1""",
+               (commodity_name, make_slug(ingredient_name), document_number, valid_from))
     return cur.fetchone()
 
 
@@ -140,8 +180,9 @@ def main():
                     continue
                 query = urllib.parse.urlencode({"markets": "EU", "only_regulated": "false"})
                 matrix = get_json(LIVE_URL + "/commodities/" + commodity["commodity_id"] + "/matrix?" + query)
-                render_data[code] = {eu.normalize_name(r.get("standard_name_en")): r.get("markets", {}).get("EU")
-                                     for r in matrix.get("rows", [])}
+                render_rows = matrix.get("rows", matrix.get("matrix", []))
+                render_data[code] = {r.get("slug"): r.get("markets", {}).get("EU")
+                                     for r in render_rows if r.get("slug")}
         except Exception as exc:
             failures.append("Render commodity/matrix comparison failed: " + str(exc))
     db_conn = None
@@ -155,13 +196,12 @@ def main():
         neon = None
         if db_conn:
             with db_conn.cursor() as cur:
-                neon = neon_value(cur, PRODUCT_NAMES[code], ingredient)
-        render = render_data.get(code, {}).get(eu.normalize_name(ingredient))
+                neon = neon_value(cur, PRODUCT_NAMES[code], ingredient, row["document"], row["valid_from"])
+        render = render_data.get(code, {}).get(make_slug(ingredient))
         neon_text = f"{neon[0]}{'*' if neon[1] else ''} / {neon[2]} / {neon[3]}" if neon else "MISSING"
         render_text = (f"{render.get('current_mrl')}{'*' if render.get('is_lod') else ''} / "
                        f"{render.get('document', {}).get('number')} / {render.get('valid_from')}") if render else "MISSING"
-        okay = bool(neon and render and Decimal(str(neon[0])) == xml_value and bool(neon[1]) == xml_lod
-                    and Decimal(str(render.get("current_mrl"))) == xml_value and bool(render.get("is_lod")) == xml_lod)
+        okay = pair_matches(neon, render, xml_value, xml_lod, row["document"], row["valid_from"])
         if db_conn and not okay:
             failures.append(f"20-pair mismatch {PRODUCT_NAMES[code]} / {ingredient}: XML={xml_value}, Neon={neon_text}, Render={render_text}")
         out.append({"check": "20 XML/Neon/Render pairs", "commodity_code": code, "ingredient": ingredient,
