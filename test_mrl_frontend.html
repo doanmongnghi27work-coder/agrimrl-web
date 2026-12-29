@@ -736,7 +736,7 @@
                   <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">{c.current_mrl}{c.is_lod ? "*" : ""}</span>
                   <span className="text-[10px] text-slate-500">{c.unit}</span>
                 </div>
-                {hasUpcoming && <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">Sắp tới: {c.upcoming_mrl}{c.upcoming_is_lod ? "*" : ""}</div>}
+                {hasUpcoming && <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">Sắp tới: {c.upcoming_mrl}{c.upcoming_is_lod ? "*" : ""}{c.upcoming_effective_date ? ` · Từ ${new Date(`${c.upcoming_effective_date}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{c.upcoming_doc_number ? ` · ${c.upcoming_doc_number}` : ""}</div>}
               </div>
             </button>
           </td>
@@ -1724,6 +1724,11 @@
                 </div>
                 <p className="text-[11px] text-slate-400">
                   Thông tin chỉ mang tính tham khảo cho công tác QA/xuất khẩu; vui lòng đối chiếu công báo chính thức của nước nhập khẩu trước khi xuất lô hàng.
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  EU: Dữ liệu mang tính tham khảo; đối chiếu EUR-Lex trước khi xuất khẩu. {" "}
+                  <a className="underline hover:text-emerald-700" href="https://eur-lex.europa.eu/eli/reg/2005/396/oj" target="_blank" rel="noopener noreferrer">EUR-Lex (Reg. 396/2005)</a>
+                  {" · "}<a className="underline hover:text-emerald-700" href="https://food.ec.europa.eu/plants/pesticides/eu-pesticides-database_en" target="_blank" rel="noopener noreferrer">EU Pesticides Database</a>
                 </p>
               </div>
               <div className="text-[11px] text-slate-400 shrink-0">
