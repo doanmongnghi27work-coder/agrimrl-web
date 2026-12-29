@@ -152,18 +152,31 @@ def iter_sources(paths):
     for path in paths:
         for name, stream in xml_streams(path):
             yield name, iter_records(stream)
-    # Supplement verified against Annex, code 0100000 (fruit group),
-    # of OJ L 2026/1546. The XML exports do not contain this regulation.
+    # EUR-Lex Annex V sets 0.01* for the three substances at 0100000.
+    # Materialize only named leaf rows used by this application. The Article 2
+    # exception applies to carbendazim in mangoes, not to every leaf in 0100000.
+    leaves = (("0163030", "Mangoes"), ("0163020", "Bananas"),
+              ("0163080", "Pineapples"), ("0110040", "Limes"),
+              ("0162030", "Passionfruits/maracujas"),
+              ("0162040", "Prickly pears/cactus fruits"),
+              ("0110010", "Grapefruits"), ("0110020", "Oranges"),
+              ("0162010", "Papayas"))
     for name in ("Benomyl", "Carbendazim", "Thiophanate-methyl"):
-        yield "EUR-Lex 2026/1546 mango supplement", iter([{
-            "name": name, "code": "0163030", "product_name": "Mangoes", "mrl": (Decimal("0.01"), True),
-            "document": "Reg. (EU) 2026/1546",
-            "url": "https://data.europa.eu/eli/reg/2026/1546/oj",
-            "title": "Commission Regulation (EU) 2026/1546 on MRLs for benomyl, carbendazim and thiophanate-methyl",
-            "effective": dt.date(2027, 1, 29), "published": dt.date(2026, 7, 9),
-            "cas": None, "valid_from": dt.date(2027, 1, 29), "residue": name,
-            "notes": "Annex V, 0100000: lower limit of analytical determination. Article 2 transitional provisions apply.",
-        }])
+        rows = []
+        for code, product_name in leaves:
+            exception_note = None
+            if name == "Carbendazim" and code in {"0163030", "0110010", "0110020", "0162010"}:
+                exception_note = "Article 2 transitional exception: previous MRL provisions do not apply to carbendazim in mangoes, grapefruits, oranges, or papayas."
+            rows.append({
+                "name": name, "code": code, "product_name": product_name,
+                "mrl": (Decimal("0.01"), True), "document": "Reg. (EU) 2026/1546",
+                "url": "https://data.europa.eu/eli/reg/2026/1546/oj",
+                "title": "Commission Regulation (EU) 2026/1546 on MRLs for benomyl, carbendazim and thiophanate-methyl",
+                "effective": dt.date(2027, 1, 29), "published": dt.date(2026, 7, 9),
+                "cas": None, "valid_from": dt.date(2027, 1, 29), "residue": name,
+                "notes": exception_note,
+            })
+        yield "EUR-Lex 2026/1546 Annex V supplement", iter(rows)
 
 
 CODE_COLUMNS = ("eu_annex_code", "eu_code", "eu_annex_i_code", "product_code",
@@ -285,6 +298,44 @@ def group_codes(catalog):
         elif any(re.search(r"\bothers?\b", name, re.I) for name in names):
             groups.add(code)
     return groups
+
+
+def parent_codes(code):
+    """Return EU product groups nearest-first for a seven digit Annex I leaf."""
+    code = normalize_code(code)
+    if not code:
+        return []
+    candidates = (code[:4] + "000", code[:3] + "0000", code[:2] + "00000")
+    return list(dict.fromkeys(parent for parent in candidates if parent != code))
+
+
+def inherit_missing_leaf_rows(records, leaf_codes, catalog):
+    """Copy a group's MRL to a leaf only when that leaf has no MRL row for the key."""
+    explicit = set()
+    grouped = defaultdict(dict)
+    for item in records:
+        code = normalize_code(item.get("code"))
+        if not code or not item.get("mrl"):
+            continue
+        key = (normalize_name(ingredient_name(item.get("name", ""))), item.get("document"), item.get("valid_from"))
+        explicit.add((key, code))
+        grouped[code][key] = item
+    inherited = []
+    seen = set()
+    for leaf in sorted(leaf_codes):
+        names = sorted(catalog.get(leaf, ()))
+        for parent in parent_codes(leaf):
+            for key, source in grouped.get(parent, {}).items():
+                if (key, leaf) in explicit or (key, leaf) in seen:
+                    continue
+                copy = dict(source)
+                copy["code"] = leaf
+                copy["product_name"] = names[0] if names else leaf
+                copy["notes"] = "\n".join(part for part in (source.get("notes"),
+                    f"Inherited from EU Annex I group {parent} because the leaf has no specific MRL.") if part)
+                inherited.append(copy)
+                seen.add((key, leaf))
+    return records + inherited
 
 
 def alias_values(value):
@@ -452,76 +503,80 @@ def import_files(conn, paths):
                 execute_values(cur, "INSERT INTO eu_stage VALUES %s", batch, page_size=1000)
                 batch.clear()
 
-        for name, records in iter_sources(paths):
-            if name != "EUR-Lex 2026/1546 mango supplement":
-                print("Reading " + name, flush=True)
-            for item in records:
-                stats["read"] += 1
-                pair = (item["code"], item.get("product_name", ""))
-                if len(xml_samples) < 10 and pair not in xml_samples:
-                    xml_samples.append(pair)
-                code = normalize_code(pair[0])
-                commodity, method = catalog_matches[code] if code in catalog_matches else matcher.match(*pair)
-                targets = catalog_targets.get(code, [] if commodity is None else [commodity])
-                if commodity is None and targets:
-                    commodity, method = targets[0], "alias"
-                match_counts[method] += 1
-                if commodity is None:
-                    stats["unmatched"] += 1
-                    unmatched_codes.add(code or item["code"])
-                    continue
-                stats["matched"] += 1
-                matched_ids.update(targets)
-                if not item["mrl"] or not item["name"] or not item["document"] or not item["valid_from"]:
-                    stats["skipped"] += 1
-                    continue
-                if item["document"] == "Reg. (EU) 2026/1546" and code == "0163030":
-                    mango_document_rows += 1
-                standard_name = ingredient_name(item["name"])
-                slug = make_slug(standard_name)
-                if not slug:
-                    stats["skipped"] += 1
-                    continue
-                if slug not in ingredients:
+        source_records = []
+        for source_name, source_iter in iter_sources(paths):
+            print("Reading " + source_name, flush=True)
+            source_records.extend(source_iter)
+        leaf_codes = {code for code, (cid, method) in catalog_matches.items()
+                      if cid is not None and method != "group"}
+        source_records = inherit_missing_leaf_rows(source_records, leaf_codes, catalog)
+        for item in source_records:
+            stats["read"] += 1
+            pair = (item["code"], item.get("product_name", ""))
+            if len(xml_samples) < 10 and pair not in xml_samples:
+                xml_samples.append(pair)
+            code = normalize_code(pair[0])
+            commodity, method = catalog_matches[code] if code in catalog_matches else matcher.match(*pair)
+            targets = catalog_targets.get(code, [] if commodity is None else [commodity])
+            if commodity is None and targets:
+                commodity, method = targets[0], "alias"
+            match_counts[method] += 1
+            if commodity is None:
+                stats["unmatched"] += 1
+                unmatched_codes.add(code or item["code"])
+                continue
+            stats["matched"] += 1
+            matched_ids.update(targets)
+            if not item["mrl"] or not item["name"] or not item["document"] or not item["valid_from"]:
+                stats["skipped"] += 1
+                continue
+            if item["document"] == "Reg. (EU) 2026/1546" and code == "0163030":
+                mango_document_rows += 1
+            standard_name = ingredient_name(item["name"])
+            slug = make_slug(standard_name)
+            if not slug:
+                stats["skipped"] += 1
+                continue
+            if slug not in ingredients:
+                plan.execute(cur, "find_ingredient", (slug,))
+                found = cur.fetchone()
+                if not found:
+                    insert_row(cur, "active_ingredients", {
+                        "slug": slug, "standard_name_en": standard_name[:100],
+                        "cas_number": item["cas"], "is_banned_in_vn": False,
+                    }, defaults, conflict_slug=True)
                     plan.execute(cur, "find_ingredient", (slug,))
                     found = cur.fetchone()
-                    if not found:
-                        insert_row(cur, "active_ingredients", {
-                            "slug": slug, "standard_name_en": standard_name[:100],
-                            "cas_number": item["cas"], "is_banned_in_vn": False,
-                        }, defaults, conflict_slug=True)
-                        plan.execute(cur, "find_ingredient", (slug,))
-                        found = cur.fetchone()
-                    ingredients[slug] = found["ingredient_id"]
-                doc = item["document"]
-                if doc not in documents:
-                    plan.execute(cur, "find_document", ("EU", doc))
-                    found = cur.fetchone()
-                    if found:
-                        documents[doc] = found["document_id"]
-                        plan.execute(cur, "update_document", (
-                            doc == "Reg. (EU) 2026/1546", item["effective"], item["effective"],
-                            item["published"], item["url"], item.get("title"), documents[doc]))
-                    else:
-                        documents[doc] = insert_row(cur, "regulatory_documents", {
-                            "market_code": "EU", "document_number": doc,
-                            "title": item.get("title") or doc, "published_date": item["published"],
-                            "effective_date": item["effective"], "source_url": item["url"],
-                        }, defaults, returning="document_id")
-                value, lod = item["mrl"]
-                start = item["valid_from"]
-                status = policy["upcoming"] if start > today else policy["past"]
-                for target in targets:
-                    mrl_counts[target] += 1
-                    row = dict(zip(BASE, (
-                        ingredients[slug], target, documents[doc], value, lod, False,
-                        status, start, item["residue"], item["notes"],
-                    )))
-                    row["market_code"] = "EU"
-                    row = defaults.fill("mrl_records", row)
-                    batch.append(tuple(row[c] for c in plan.stage_columns))
-                    if len(batch) >= 1000:
-                        flush()
+                ingredients[slug] = found["ingredient_id"]
+            doc = item["document"]
+            if doc not in documents:
+                plan.execute(cur, "find_document", ("EU", doc))
+                found = cur.fetchone()
+                if found:
+                    documents[doc] = found["document_id"]
+                    plan.execute(cur, "update_document", (
+                        doc == "Reg. (EU) 2026/1546", item["effective"], item["effective"],
+                        item["published"], item["url"], item.get("title"), documents[doc]))
+                else:
+                    documents[doc] = insert_row(cur, "regulatory_documents", {
+                        "market_code": "EU", "document_number": doc,
+                        "title": item.get("title") or doc, "published_date": item["published"],
+                        "effective_date": item["effective"], "source_url": item["url"],
+                    }, defaults, returning="document_id")
+            value, lod = item["mrl"]
+            start = item["valid_from"]
+            status = policy["upcoming"] if start > today else policy["past"]
+            for target in targets:
+                mrl_counts[target] += 1
+                row = dict(zip(BASE, (
+                    ingredients[slug], target, documents[doc], value, lod, False,
+                    status, start, item["residue"], item["notes"],
+                )))
+                row["market_code"] = "EU"
+                row = defaults.fill("mrl_records", row)
+                batch.append(tuple(row[c] for c in plan.stage_columns))
+                if len(batch) >= 1000:
+                    flush()
         flush()
         group_set = {code for code, (_, method) in catalog_matches.items() if method == "group"}
         def catalog_sample(codes, limit):

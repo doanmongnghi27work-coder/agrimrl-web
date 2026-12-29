@@ -51,9 +51,54 @@ class EuXmlTests(unittest.TestCase):
 
     def test_mango_supplement(self):
         rows = [row for _, records in eu.iter_sources([]) for row in records]
-        self.assertEqual(len(rows), 3)
-        self.assertTrue(all(row["code"] == "0163030" for row in rows))
+        self.assertEqual(len(rows), 27)
+        self.assertEqual({row["code"] for row in rows},
+                         {"0163030", "0163020", "0163080", "0110040", "0162030", "0162040",
+                          "0110010", "0110020", "0162010"})
         self.assertTrue(all(str(row["valid_from"]) == "2027-01-29" for row in rows))
+        exceptions = [row for row in rows if row["notes"]]
+        self.assertEqual({(row["name"], row["code"]) for row in exceptions},
+                         {("Carbendazim", code) for code in ("0163030", "0110010", "0110020", "0162010")})
+
+    def test_annex_i_dragon_fruit_and_ethephon(self):
+        self.assertEqual(eu.normalize_code("0162040"), "0162040")
+        self.assertIn("dragon fruit", eu.EU_NAME_MAP["0162040"])
+        self.assertNotIn("guava", eu.EU_NAME_MAP["0162040"])
+        paths = eu.input_paths(["data/eu_mrl*.xml"])
+        matches = []
+        for path in paths:
+            for _, stream in eu.xml_streams(path):
+                matches.extend(row for row in eu.iter_records(stream)
+                               if row["name"].startswith("Ethephon")
+                               and row["code"] in {"0163080", "0163030", "0163020", "0110040", "0162030", "0162040"}
+                               and row["document"] == "Reg. (EU) 2026/215")
+        by_code = {row["code"]: row["mrl"] for row in matches}
+        self.assertEqual(by_code["0163080"], (Decimal("1.5"), False))
+        for code in ("0163030", "0163020", "0110040", "0162030", "0162040"):
+            self.assertEqual(by_code[code], (Decimal("0.01"), True))
+
+    def test_sub_cent_lod_precision(self):
+        for value in ("0.001*", "0.002", "0,005*", "<0.001"):
+            parsed = eu.parse_mrl(value)
+            self.assertIsNotNone(parsed)
+            self.assertLess(parsed[0], Decimal("0.01"))
+
+    def test_group_inheritance_only_when_leaf_is_blank(self):
+        group = {"name": "Ethephon (R)", "code": "0162000", "product_name": "Small inedible peel",
+                 "mrl": (Decimal("0.01"), True), "document": "Reg. (EU) 2026/215",
+                 "valid_from": __import__("datetime").date(2026, 8, 19), "residue": "Ethephon (R)", "notes": None}
+        explicit = dict(group, code="0162030", product_name="Passionfruits/maracujas",
+                        mrl=(Decimal("0.2"), False))
+        inherited = eu.inherit_missing_leaf_rows([group, explicit], {"0162030", "0162040"},
+                                                 {"0162030": {"Passionfruits/maracujas"},
+                                                  "0162040": {"Prickly pears/cactus fruits"}})
+        copied = [r for r in inherited[2:] if r["code"] == "0162040"]
+        self.assertEqual(len(copied), 1)
+        self.assertEqual(copied[0]["mrl"], (Decimal("0.01"), True))
+        self.assertEqual(copied[0]["notes"].splitlines()[-1],
+                         "Inherited from EU Annex I group 0162000 because the leaf has no specific MRL.")
+        self.assertFalse(any((r.get("notes") or "").startswith("Inherited") and r["code"] == "0162030"
+                             for r in inherited))
 
 
 if __name__ == "__main__":
