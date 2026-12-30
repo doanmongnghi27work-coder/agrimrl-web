@@ -137,7 +137,11 @@
 
     function App() {
       const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
-      const [page, setPage] = useState("database");
+      const [page, setPage] = useState(() => {
+        const requestedTab = initialParams.get("tab");
+        if (["database", "check", "guides", "news"].includes(requestedTab)) return requestedTab;
+        return initialParams.has("mode") || initialParams.has("comm") || initialParams.has("main-product") || initialParams.has("ing") ? "database" : "home";
+      });
       const [newsItems, setNewsItems] = useState([]);
       const [newsLoading, setNewsLoading] = useState(false);
       const [newsError, setNewsError] = useState("");
@@ -815,34 +819,60 @@
       return (
         <div className="min-h-screen flex flex-col">
           {/* Header */}
-          <header className="no-print bg-emerald-900 text-white shadow-md">
-            <div className="max-w-[1440px] mx-auto px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="bg-emerald-500 text-emerald-950 font-extrabold px-2 py-0.5 rounded text-xs tracking-wider whitespace-nowrap shrink-0">
-                    QA / MRL
-                  </span>
-                  <h1 className="text-base sm:text-lg font-bold tracking-tight">
-                    AgriMRL — Tra cứu Dư lượng Thuốc BVTV Xuất khẩu
-                  </h1>
-                </div>
-                <p className="text-emerald-200 text-xs mt-0.5">
-                  Tra cứu dư lượng thuốc bảo vệ thực vật trên 7 thị trường xuất khẩu: Việt Nam, EU, Hoa Kỳ, Nhật Bản, Hàn Quốc, Trung Quốc và Codex.
-                </p>
-              </div>
-
+          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 text-slate-800 shadow-sm backdrop-blur">
+            <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <button type="button" onClick={() => setPage("home")} className="flex items-center gap-2.5 self-start text-left" aria-label="AgriMRL trang chủ">
+                <span className="grid h-10 w-10 place-items-center rounded-xl bg-slate-900 text-lg font-black text-orange-400">A</span>
+                <span><span className="block text-lg font-black tracking-tight text-slate-950">AGRI<span className="text-orange-500">MRL</span></span><span className="block text-[10px] font-semibold tracking-[.16em] text-slate-500">GLOBAL RESIDUE LOOKUP</span></span>
+              </button>
               <nav className="flex flex-wrap items-center gap-1" aria-label="Điều hướng chính">
-                {[["database", "MRL cơ sở dữ liệu"], ["check", "Check kiểm nghiệm"], ["guides", "Thông tin hướng dẫn"], ["news", "Tin tức"]].map(([key, label]) => (
-                  <button key={key} type="button" onClick={() => { if (key === "check") setSelectedMarkets(MARKET_ORDER); setPage(key); }} aria-current={page === key ? "page" : undefined}
-                    className={`relative rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold transition ${page === key ? "bg-emerald-500 text-emerald-950" : "text-emerald-100 hover:bg-emerald-800"}`}>
+                {[["database", "MRL theo Nông sản"], ["ingredient", "MRL theo Hợp chất"], ["news", "Văn bản quy định"], ["check", "Check kiểm nghiệm"]].map(([key, label]) => {
+                  const active = key === "ingredient" ? page === "database" && viewMode === "ingredient" : key === "database" ? page === "database" && viewMode === "commodity" : page === key;
+                  return <button key={key} type="button" onClick={() => {
+                    if (key === "check") setSelectedMarkets(MARKET_ORDER);
+                    if (key === "database" || key === "ingredient") setViewMode(key === "ingredient" ? "ingredient" : "commodity");
+                    setPage(key === "ingredient" ? "database" : key);
+                  }} aria-current={active ? "page" : undefined} className={`rounded-lg px-3 py-2 text-xs font-bold transition sm:text-sm ${active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}>
                     {label}{key === "news" && newsItems.some((d) => d.effective_date && (new Date(d.effective_date) - new Date()) / 86400000 <= 60 && new Date(d.effective_date) >= new Date()) && <span className="ml-1.5 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold text-amber-950">NEW</span>}
-                  </button>
-                ))}
+                  </button>;
+                })}
               </nav>
             </div>
           </header>
 
           <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4">
+            {page === "home" && <section className="overflow-hidden rounded-[2rem] bg-slate-950 text-white shadow-xl">
+              <div className="grid items-center gap-8 px-6 py-10 sm:px-10 sm:py-14 lg:grid-cols-[1.1fr_.9fr] lg:px-16">
+                <div>
+                  <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-emerald-200"><span className="h-2 w-2 rounded-full bg-emerald-400" /> NỀN TẢNG TRA CỨU DƯ LƯỢNG XUẤT KHẨU</div>
+                  <h1 className="max-w-2xl text-4xl font-black leading-[1.08] tracking-tight sm:text-5xl lg:text-6xl">Tra cứu Dư lượng trên nền tảng <span className="text-orange-400">MRL Toàn cầu</span></h1>
+                  <p className="mt-5 max-w-xl text-base leading-7 text-slate-300 sm:text-lg">Đối chiếu giới hạn dư lượng thuốc bảo vệ thực vật theo sản phẩm, hoạt chất và thị trường xuất khẩu trên 7 thị trường.</p>
+                  <div className="mt-7 flex flex-wrap gap-3">
+                    <button type="button" onClick={() => { setViewMode("commodity"); setPage("database"); }} className="rounded-xl bg-orange-500 px-5 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-orange-950/30 transition hover:bg-orange-400">TRA CỨU NÔNG SẢN <span aria-hidden="true">→</span></button>
+                    <button type="button" onClick={() => { setViewMode("ingredient"); setPage("database"); }} className="rounded-xl border border-white/25 bg-white/5 px-5 py-3 text-sm font-extrabold text-white transition hover:bg-white/10">TRA CỨU HỢP CHẤT <span aria-hidden="true">→</span></button>
+                  </div>
+                  <div className="mt-9 grid max-w-xl grid-cols-3 gap-3 border-t border-white/15 pt-5">
+                    {[[stats?.commodities_count, "Nông sản"], [stats?.ingredients_count, "Hoạt chất"], [stats?.active_records_count, "MRL hiệu lực"]].map(([value, label]) => <div key={label}><div className="text-2xl font-black text-emerald-300 sm:text-3xl">{value == null ? "—" : Number(value).toLocaleString("vi-VN")}</div><div className="mt-1 text-xs font-semibold text-slate-400">{label}</div></div>)}
+                  </div>
+                </div>
+                <div className="relative mx-auto w-full max-w-[520px]" aria-label="Minh họa tra cứu MRL cho nông sản xuất khẩu" role="img">
+                  <div className="absolute inset-8 rounded-full bg-emerald-400/15 blur-3xl" />
+                  <div className="relative rounded-[2rem] border border-white/10 bg-gradient-to-br from-slate-800 to-slate-900 p-5 shadow-2xl sm:p-7">
+                    <div className="flex items-center justify-between"><div><div className="text-xs font-bold uppercase tracking-[.18em] text-emerald-300">Export compliance</div><div className="mt-1 text-lg font-extrabold">Residue overview</div></div><span className="rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-bold text-emerald-300">7 markets</span></div>
+                    <svg className="mt-5 h-52 w-full" viewBox="0 0 480 220" fill="none" aria-hidden="true">
+                      <path d="M20 181H460M20 128H460M20 75H460" stroke="#334155" strokeDasharray="5 7" />
+                      <path d="M34 161C82 153 89 111 137 121S198 151 238 108 302 111 341 79 405 91 446 43" stroke="#34D399" strokeWidth="5" strokeLinecap="round" />
+                      <path d="M34 161C82 153 89 111 137 121S198 151 238 108 302 111 341 79 405 91 446 43V190H34Z" fill="url(#agrimrlChart)" opacity=".28" />
+                      <circle cx="137" cy="121" r="7" fill="#FB923C" stroke="#FFF7ED" strokeWidth="3"/><circle cx="238" cy="108" r="7" fill="#FB923C" stroke="#FFF7ED" strokeWidth="3"/><circle cx="341" cy="79" r="7" fill="#FB923C" stroke="#FFF7ED" strokeWidth="3"/><circle cx="446" cy="43" r="7" fill="#34D399" stroke="#D1FAE5" strokeWidth="3"/>
+                      <defs><linearGradient id="agrimrlChart" x1="240" y1="43" x2="240" y2="190" gradientUnits="userSpaceOnUse"><stop stopColor="#34D399"/><stop offset="1" stopColor="#34D399" stopOpacity="0"/></linearGradient></defs>
+                    </svg>
+                    <div className="grid grid-cols-4 gap-2 text-center text-[10px] font-bold text-slate-400"><span>VN</span><span>EU</span><span>US</span><span>JP · KR · CN · Codex</span></div>
+                    <div className="mt-5 flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3"><div><div className="text-xs text-slate-400">Theo dõi quy định</div><div className="mt-0.5 text-sm font-bold text-white">MRL hiện hành & sắp áp dụng</div></div><span className="text-xl text-orange-400">↗</span></div>
+                  </div>
+                </div>
+              </div>
+              <div className="border-t border-white/10 bg-white/[.03] px-6 py-3 text-center text-xs font-medium text-slate-400 sm:px-10">Việt Nam <span className="px-2 text-emerald-400">·</span> EU <span className="px-2 text-emerald-400">·</span> Hoa Kỳ <span className="px-2 text-emerald-400">·</span> Nhật Bản <span className="px-2 text-emerald-400">·</span> Hàn Quốc <span className="px-2 text-emerald-400">·</span> Trung Quốc <span className="px-2 text-emerald-400">·</span> Codex</div>
+            </section>}
             {page === "news" && <section className="mx-auto max-w-5xl space-y-5">
               <div className="rounded-xl bg-emerald-950 px-5 py-3 text-sm font-semibold text-white">Trang chủ / Tin tức / Bản tin quy định MRL tháng {selectedNewsMonth ? selectedNewsMonth.slice(5, 7) + "/" + selectedNewsMonth.slice(0, 4) : "—"}</div>
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm text-center">
