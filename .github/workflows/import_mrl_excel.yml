@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install importer dependencies
-        run: python -m pip install openpyxl psycopg2-binary
+        run: python -m pip install -r requirements.txt
       - name: Compile Python and run unit tests
         run: |
           python -c "import pathlib, py_compile; files=list(pathlib.Path('.').rglob('*.py')); [py_compile.compile(str(p), doraise=True) for p in files]; print(f'compiled={len(files)}')"

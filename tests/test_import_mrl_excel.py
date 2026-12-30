@@ -17,6 +17,32 @@ WORKBOOK = Path(__file__).resolve().parents[1] / "data" / "MRL xuất khẩu tr�
 
 
 class ParseMrlTests(unittest.TestCase):
+    def test_verification_reports_missing_extra_and_value_mismatch(self):
+        expected = [
+            ("Acetamiprid", Decimal("0.9"), False, False),
+            ("Bifenthrin", Decimal("0.05"), False, False),
+        ]
+        actual = [
+            ("Acetamiprid", Decimal("0.8"), False, False),
+            ("Azinphos-ethyl", Decimal("0.02"), False, False),
+        ]
+        missing, extra, mismatches = import_mrl_excel.compare_verification_records(expected, actual)
+        self.assertEqual(missing, ["Bifenthrin"])
+        self.assertEqual(extra, ["Azinphos-ethyl"])
+        self.assertEqual(mismatches, ["Acetamiprid"])
+
+    def test_dragon_fruit_jp_keeps_both_duplicate_buprofezin_rows_active(self):
+        counts, _, _, _ = workbook_counts(WORKBOOK)
+        self.assertEqual(counts[("DRAGON FRUIT", "JP")], 250)
+        self.assertEqual(import_mrl_excel.imported_excel_status({"active": "active", "past": "superseded"}, True),
+                         "active")
+
+    def test_eu_source_guard_matches_sum_of_label_and_short_ingredient_slug(self):
+        full = "Azinphos-ethyl (sum of residues expressed as azinphos-ethyl)"
+        self.assertEqual(import_mrl_excel.ingredient_match_slugs(full),
+                         ["azinphos-ethyl-sum-of-residues-expressed-as-azinphos-ethyl",
+                          "azinphos-ethyl"])
+
     def test_numeric_and_qualifier_values(self):
         self.assertEqual(parse_mrl("0,05"), (Decimal("0.05"), False, False))
         self.assertEqual(parse_mrl("< 0,01"), (Decimal("0.01"), True, False))

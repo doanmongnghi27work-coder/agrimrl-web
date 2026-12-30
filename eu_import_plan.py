@@ -69,7 +69,9 @@ class ImportPlan:
             sql.SQL("w.{} = m.{}").format(sql.Identifier(c), sql.Identifier(c)) for c in pk)
         self.queries["winners"] = sql.SQL("""CREATE TEMP TABLE eu_winners ON COMMIT DROP AS
             SELECT DISTINCT ON (m.ingredient_id, m.commodity_id) {selected}
-            FROM mrl_records m WHERE m.market_code = %s AND m.valid_from <= CURRENT_DATE
+            FROM mrl_records m
+            JOIN regulatory_documents rd ON rd.document_id = m.established_by_doc_id
+            WHERE m.market_code = %s AND m.valid_from <= CURRENT_DATE
             AND (m.status::text = %s OR EXISTS (
                 SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
                 AND s.commodity_id = m.commodity_id AND s.established_by_doc_id = m.established_by_doc_id
@@ -77,7 +79,10 @@ class ImportPlan:
             AND m.status::text = ANY(%s)
             AND EXISTS (SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
                         AND s.commodity_id = m.commodity_id)
-            ORDER BY m.ingredient_id, m.commodity_id, m.valid_from DESC, {descending}
+            ORDER BY m.ingredient_id, m.commodity_id,
+                     CASE WHEN rd.document_number LIKE 'Reg. (EU) %'
+                                OR rd.document_number LIKE 'Reg. (EC) %' THEN 0 ELSE 1 END,
+                     m.valid_from DESC, {descending}
         """).format(selected=selected, descending=descending)
         self.queries["demote"] = sql.SQL("""UPDATE mrl_records m SET status = %s
             WHERE m.market_code = %s AND m.status::text = %s

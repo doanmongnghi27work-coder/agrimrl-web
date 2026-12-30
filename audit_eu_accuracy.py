@@ -71,12 +71,12 @@ def get_json(url):
     last_error = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(url, timeout=35) as response:
+            with urllib.request.urlopen(url, timeout=60) as response:
                 return __import__("json").load(response)
         except Exception as exc:
             last_error = exc
             if attempt < 2:
-                time.sleep(attempt + 1)
+                time.sleep(1 + attempt * 2)
     raise last_error
 
 
@@ -123,15 +123,25 @@ def choose_twenty(records):
 
 
 def neon_value(cur, commodity_name, ingredient_name, document_number, valid_from):
+    clean_name = eu.ingredient_name(ingredient_name)
+    name_candidates = [clean_name]
+    if " (sum of " in clean_name.casefold():
+        name_candidates.append(clean_name[:clean_name.casefold().index(" (sum of ")].strip())
+    slug_candidates = sorted({make_slug(name) for name in name_candidates if make_slug(name)})
     cur.execute("""SELECT mr.mrl_value, mr.is_lod, rd.document_number, mr.valid_from
         FROM commodities c JOIN mrl_records mr ON mr.commodity_id = c.commodity_id
         JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
         LEFT JOIN regulatory_documents rd ON rd.document_id = mr.established_by_doc_id
-        WHERE c.name_en = %s AND ai.slug = %s AND rd.document_number = %s
+        WHERE lower(regexp_replace(trim(c.name_en), 's$', '')) =
+              lower(regexp_replace(trim(%s), 's$', ''))
+          AND (ai.slug = ANY(%s) OR lower(ai.standard_name_en) = ANY(%s)
+               OR COALESCE(ai.aliases::text, '') ILIKE %s)
+          AND rd.document_number = %s
           AND mr.valid_from = %s AND mr.market_code = 'EU'
           AND mr.status::text = 'active' AND mr.valid_from <= CURRENT_DATE
         ORDER BY mr.valid_from DESC LIMIT 1""",
-               (commodity_name, make_slug(ingredient_name), document_number, valid_from))
+               (commodity_name, slug_candidates, [name.casefold() for name in name_candidates],
+                "%" + name_candidates[-1] + "%", document_number, valid_from))
     return cur.fetchone()
 
 
@@ -173,6 +183,8 @@ def main():
     render_data = {}
     if os.environ.get("EU_AUDIT_OFFLINE") != "1":
         try:
+            health_url = LIVE_URL.removesuffix("/api/v1") + "/health"
+            get_json(health_url)
             commodities = get_json(LIVE_URL + "/commodities").get("items", [])
             for code, product_name in PRODUCT_NAMES.items():
                 commodity = next((c for c in commodities if eu.normalize_name(c.get("name_en")) == eu.normalize_name(product_name)), None)
