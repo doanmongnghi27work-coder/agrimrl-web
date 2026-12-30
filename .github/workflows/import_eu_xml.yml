@@ -26,7 +26,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python import_eu_xml.py
-
+      - name: Warm up Render before EU audit
+        if: always()
+        env:
+          EU_AUDIT_API_URL: https://agrimrls.onrender.com/api/v1
+        run: python -c "import audit_eu_accuracy as audit; audit.get_json(audit.LIVE_URL.removesuffix('/api/v1') + '/health')"
+      - name: Audit EU data against XML, Neon, and Render
+        if: always()
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           EU_AUDIT_API_URL: https://agrimrls.onrender.com/api/v1
