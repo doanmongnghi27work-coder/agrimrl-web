@@ -197,16 +197,18 @@ async def get_market_coverage(response: Response):
 
 
 @app.get("/api/v1/commodities")
-async def list_commodities(response: Response):
+async def list_commodities(response: Response, q: Optional[str] = Query(default="")):
     response.headers["Cache-Control"] = "public, max-age=300"
     with db_session() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT commodity_id::text AS commodity_id, codex_code, name_vi, name_en
                 FROM commodities
+                WHERE (%s = '%%' OR name_vi ILIKE %s OR name_en ILIKE %s OR COALESCE(codex_code, '') ILIKE %s)
                 ORDER BY name_vi ASC;
-            """)
-            return {"items": cur.fetchall()}
+            """, (f"%{(q or '').strip()}%",) * 4)
+            rows = cur.fetchall()
+            return {"total": len(rows), "items": rows}
 
 
 @app.get("/api/v1/documents")
@@ -214,6 +216,8 @@ async def list_regulatory_documents(
     markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
     ingredient_slug: Optional[str] = Query(default=None),
     commodity_id: Optional[str] = Query(default=None),
+    year: Optional[int] = Query(default=None, ge=1900, le=2200),
+    month: Optional[int] = Query(default=None, ge=1, le=12),
 ):
     market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
     if not market_list:
@@ -224,6 +228,27 @@ async def list_regulatory_documents(
         with conn.cursor() as cur:
             upcoming_docs = []
             active_docs = []
+
+            if not ingredient_slug and not commodity_id:
+                news_limit = 5000
+                cur.execute("""
+                    SELECT rd.document_id::text AS document_id, rd.market_code,
+                           rd.document_number, rd.title,
+                           rd.published_date::text AS published_date,
+                           rd.effective_date::text AS effective_date,
+                           rd.source_url, rd.ai_summary_vi,
+                           CASE WHEN rd.effective_date > CURRENT_DATE THEN 'upcoming' ELSE 'active' END AS status
+                    FROM regulatory_documents rd
+                    WHERE rd.market_code = ANY(%s)
+                      AND (%s IS NULL OR EXTRACT(YEAR FROM COALESCE(rd.published_date, rd.effective_date)) = %s)
+                      AND (%s IS NULL OR EXTRACT(MONTH FROM COALESCE(rd.published_date, rd.effective_date)) = %s)
+                    ORDER BY COALESCE(rd.effective_date, rd.published_date) DESC NULLS LAST,
+                             rd.market_code, rd.document_number
+                    LIMIT %s;
+                """, (market_list, year, year, month, month, news_limit))
+                docs = cur.fetchall()
+                upcoming_docs = [doc for doc in docs if doc["status"] == "upcoming"]
+                active_docs = [doc for doc in docs if doc["status"] == "active"]
 
             if ingredient_slug:
                 cur.execute("""
@@ -662,7 +687,8 @@ async def get_commodity_matrix(
                     ai.slug,
                     ai.cas_number,
                     ai.standard_name_en,
-                    ai.is_banned_in_vn
+                    ai.is_banned_in_vn,
+                    COALESCE(to_jsonb(ai)->>'pesticide_type', '') AS pesticide_type
                 FROM active_ingredients ai
                 WHERE (%s = FALSE OR ai.ingredient_id::text IN (SELECT ingredient_id FROM ids))
                   AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
