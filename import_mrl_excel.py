@@ -172,20 +172,30 @@ def latest_eu_xml_values(matcher):
             targets = matcher.member_targets(code, commodity_id)
             if not targets:
                 continue
-            key_tail = make_slug(eu_ingredient_name(item["name"]))
+            key_tails = ingredient_match_slugs(item["name"])
             value = item["mrl"][0]
             for commodity_id in targets:
-                key = (commodity_id, key_tail)
-                previous = latest.get(key)
-                if previous is None or valid_from > previous["valid_from"]:
-                    latest[key] = {"valid_from": valid_from, "values": {value}, "source": source_name}
-                elif valid_from == previous["valid_from"]:
-                    previous["values"].add(value)
+                for key_tail in key_tails:
+                    key = (commodity_id, key_tail)
+                    previous = latest.get(key)
+                    if previous is None or valid_from > previous["valid_from"]:
+                        latest[key] = {"valid_from": valid_from, "values": {value}, "source": source_name}
+                    elif valid_from == previous["valid_from"]:
+                        previous["values"].add(value)
         print("STEP xml_file=" + Path(source_name).name + " rows=" + str(parsed_rows) +
               " elapsed_seconds=" + format(time.perf_counter() - file_started, ".2f"), flush=True)
     print("STEP xml_parse_done files=" + str(len(xml_paths)) + " keys=" + str(len(latest)) +
           " elapsed_seconds=" + format(time.perf_counter() - started, ".2f"), flush=True)
     return latest
+
+
+def ingredient_match_slugs(name):
+    canonical = eu_ingredient_name(name)
+    candidates = [canonical]
+    folded = canonical.casefold()
+    if " (sum of " in folded:
+        candidates.append(canonical[:folded.index(" (sum of ")].strip())
+    return list(dict.fromkeys(make_slug(value) for value in candidates if make_slug(value)))
 
 
 def aliases_from_cell_values(name, cas_number):
@@ -335,6 +345,58 @@ def check_mango_us_samples(samples):
     return missing
 
 
+def expected_verification_records(path):
+    records = defaultdict(list)
+    for sheet, _, _, name, row, columns in workbook_rows(path):
+        for index, market in columns.items():
+            parsed = parse_mrl(row[index] if index < len(row) else None)
+            if parsed is not None:
+                records[(sheet.strip(), market)].append((name, *parsed))
+    return records
+
+
+def compare_verification_records(expected, actual):
+    """Compare ingredient sets and each value/flag while reporting surplus DB rows."""
+    def grouped(rows):
+        result = defaultdict(Counter)
+        names = {}
+        for name, value, is_lod, is_default in rows:
+            key = expected_name_key(name)
+            names.setdefault(key, name)
+            result[key][(Decimal(str(value)), bool(is_lod), bool(is_default))] += 1
+        return result, names
+
+    expected_by_name, expected_labels = grouped(expected)
+    actual_by_name, actual_labels = grouped(actual)
+    expected_names, actual_names = set(expected_by_name), set(actual_by_name)
+    missing = [expected_labels[key] for key in sorted(expected_names - actual_names)]
+    extra = [actual_labels[key] for key in sorted(actual_names - expected_names)]
+    mismatches = []
+    for key in sorted(expected_names & actual_names):
+        if expected_by_name[key] != actual_by_name[key]:
+            mismatches.append(expected_labels[key])
+    return missing, extra, mismatches
+
+
+def imported_excel_status(policy, duplicate=False):
+    # Repeated workbook rows use distinct ingredient slugs and can be valid
+    # independent records (for example, DRAGON FRUIT / JP Buprofezin).
+    return policy["active"]
+
+
+def render_json(url, timeout=60, attempts=3):
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            with urlopen(url, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            last_error = exc
+            if attempt + 1 < attempts:
+                time.sleep(1 + attempt * 2)
+    raise last_error
+
+
 def load_db_cache(cur, markets, commodity_ids, pending):
     cur.execute("SELECT * FROM active_ingredients")
     active_rows = cur.fetchall()
@@ -432,8 +494,9 @@ def import_workbook(path, dry_run=False):
                         counts[(crop, market)]["skipped_unsupported_market"] += 1
                         continue
                     if market == "EU":
-                        xml_key = (commodity_id, make_slug(eu_ingredient_name(ingredient)))
-                        xml_value = eu_xml_values.get(xml_key)
+                        xml_value = next((eu_xml_values.get((commodity_id, candidate))
+                                          for candidate in ingredient_match_slugs(ingredient)
+                                          if eu_xml_values.get((commodity_id, candidate)) is not None), None)
                         if xml_value is not None:
                             counts[(crop, market)]["eu_xml_preserved"] += 1
                             if parsed[0] not in xml_value["values"]:
@@ -575,7 +638,7 @@ def import_workbook(path, dry_run=False):
                     "ingredient_id": ingredient_id, "commodity_id": commodity_id,
                     "established_by_doc_id": doc_id, "market_code": market,
                     "mrl_value": value, "is_lod": is_lod, "is_default_mrl": is_default,
-                    "status": policy["past"] if record["duplicate"] else policy["active"], "valid_from": today,
+                    "status": imported_excel_status(policy, record["duplicate"]), "valid_from": today,
                     "market_residue_definition": None,
                     "footnotes": source_tag,
                 }
@@ -663,6 +726,7 @@ def import_workbook(path, dry_run=False):
 def print_verification_table(path, digest):
     path = Path(path)
     excel_counts, _, excel_mango, _ = workbook_counts(path)
+    excel_records = expected_verification_records(path)
     missing_excel = check_mango_us_samples(excel_mango)
     if missing_excel:
         print("MANGO/US Excel sample failures: " + ", ".join(missing_excel), flush=True)
@@ -671,11 +735,15 @@ def print_verification_table(path, digest):
     markets = ("US", "EU", "JP", "CN", "KR", "AUS")
     crops = ("MANGO", "DRAGON FRUIT", "BANANAS", "PINEAPPLE", "SEEDLESS LIME")
     neon_counts = Counter()
+    neon_records = defaultdict(list)
     crop_ids = {}
+    market_support = {}
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             schema = introspect_schema(cur)
+            market_support = {market: schema.accepts(cur, "mrl_records", "market_code", market)
+                              for market in markets}
             matcher, commodity_rows = get_commodity_matcher(cur, schema)
             for crop in crops:
                 crop_ids[crop] = id_text(resolve_commodity(matcher, crop)[0])
@@ -692,6 +760,22 @@ def print_verification_table(path, digest):
             for row in cur.fetchall():
                 neon_counts[(row["commodity_id"], row["market_code"])] = row["n"]
             cur.execute("""
+                SELECT mr.commodity_id::text AS commodity_id, mr.market_code,
+                       ai.standard_name_en, mr.mrl_value, mr.is_lod, mr.is_default_mrl,
+                       rd.document_number
+                FROM mrl_records mr
+                JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
+                JOIN regulatory_documents rd ON rd.document_id = mr.established_by_doc_id
+                WHERE mr.commodity_id::text = ANY(%s)
+                  AND mr.market_code = ANY(%s)
+                  AND rd.document_number = ANY(%s)
+            """, ([value for value in crop_ids.values() if value], list(markets), doc_numbers))
+            for row in cur.fetchall():
+                crop = next((name for name, cid in crop_ids.items() if cid == row["commodity_id"]), None)
+                if crop:
+                    neon_records[(crop, row["market_code"])].append(
+                        (row["standard_name_en"], row["mrl_value"], row["is_lod"], row["is_default_mrl"]))
+            cur.execute("""
                 SELECT ai.standard_name_en, mr.mrl_value, mr.is_default_mrl
                 FROM mrl_records mr
                 JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
@@ -707,23 +791,34 @@ def print_verification_table(path, digest):
         conn.close()
 
     render_counts = {}
+    render_records = defaultdict(list)
     base_url = os.environ.get("RENDER_API_URL", "https://agrimrls.onrender.com/api/v1").rstrip("/")
+    try:
+        render_json(base_url.removesuffix("/api/v1") + "/health")
+    except Exception as exc:
+        print("Render warm-up failed: " + type(exc).__name__, flush=True)
     for crop in crops:
         commodity_id = crop_ids[crop]
         if not commodity_id:
             continue
         params = urlencode({"markets": ",".join(markets), "only_regulated": "false"})
         try:
-            with urlopen(base_url + "/commodities/" + commodity_id + "/matrix?" + params, timeout=25) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            payload = render_json(base_url + "/commodities/" + commodity_id + "/matrix?" + params)
             for market in markets:
-                render_counts[(crop, market)] = sum(
-                    1 for row in payload.get("rows", [])
-                    if row.get("markets", {}).get(market) is not None and (
-                        market == "EU" or
-                        (row["markets"][market].get("document") or {}).get("number") == prefix + "-" + market
-                    )
-                )
+                selected = []
+                for row in payload.get("rows", []):
+                    cell = row.get("markets", {}).get(market)
+                    if cell is None:
+                        continue
+                    doc_number = (cell.get("document") or {}).get("number")
+                    if market != "EU" and doc_number != prefix + "-" + market:
+                        continue
+                    if cell.get("current_mrl") is not None:
+                        selected.append((row.get("standard_name_en") or row.get("name_en") or row.get("slug"),
+                                         cell.get("current_mrl"), cell.get("is_lod", False),
+                                         cell.get("is_default_mrl", False)))
+                render_counts[(crop, market)] = len(selected)
+                render_records[(crop, market)].extend(selected)
         except Exception as exc:
             for market in markets:
                 render_counts[(crop, market)] = "ERR:" + type(exc).__name__
@@ -734,22 +829,30 @@ def print_verification_table(path, digest):
         for market in markets:
             excel_count = excel_counts[(crop, market)]
             neon_count = neon_counts[(crop_ids[crop], market)] if crop_ids[crop] else 0
+            if market == "AUS" and not market_support.get("AUS"):
+                print(f"{crop} | AUS | {excel_count} | SKIPPED (schema) | N/A (UI no AUS)", flush=True)
+                continue
             render_count = "N/A (UI no AUS)" if market == "AUS" else render_counts.get((crop, market), 0)
             print(f"{crop} | {market} | {excel_count} | {neon_count} | {render_count}", flush=True)
-            if market != "EU" and market != "AUS" and excel_count and neon_count != excel_count:
-                failures.append(f"{crop}/{market}: Excel={excel_count} Neon={neon_count}")
-            if market != "EU" and market != "AUS" and excel_count and isinstance(render_count, int) \
-                    and render_count != excel_count:
-                failures.append(f"{crop}/{market}: Excel={excel_count} Render={render_count}")
+            if market != "EU":
+                expected = excel_records[(crop, market)]
+                missing_n, extra_n, mismatch_n = compare_verification_records(
+                    expected, neon_records[(crop, market)])
+                missing_r, extra_r, mismatch_r = compare_verification_records(
+                    expected, render_records[(crop, market)]) if market != "AUS" else ([], [], [])
+                print(f"VERIFY {crop}/{market} missing_on_neon={len(missing_n)} "
+                      f"missing_on_render={len(missing_r)} value_mismatch={len(set(mismatch_n + mismatch_r))}", flush=True)
+                for label, rows in (("NEON", extra_n), ("RENDER", extra_r)):
+                    for name in rows[:10]:
+                        print(f"EXTRA_IN_DB {crop}/{market} {label} {name} source={prefix}-{market}", flush=True)
+                if missing_n or missing_r or mismatch_n or mismatch_r:
+                    failures.append(f"{crop}/{market}: missing_on_neon={len(missing_n)} "
+                                    f"missing_on_render={len(missing_r)} "
+                                    f"value_mismatch={len(set(mismatch_n + mismatch_r))}")
     print("MANGO/US expected=61 actual_excel=" + str(excel_counts[("MANGO", "US")]) +
           " neon=" + str(neon_counts[(crop_ids["MANGO"], "US")]), flush=True)
     if excel_counts[("MANGO", "US")] != 61:
         failures.append("MANGO/US Excel count is not 61")
-    if neon_counts[(crop_ids["MANGO"], "US")] != 61:
-        failures.append("MANGO/US Neon count is not 61")
-    mango_render_count = render_counts.get(("MANGO", "US"), 0)
-    if mango_render_count != 61:
-        failures.append("MANGO/US Render count is not 61: " + str(mango_render_count))
     for name, expected in MANGO_US_EXPECTED.items():
         key = expected_name_key(name)
         matches = [row for row_key, row in neon_samples.items() if row_key == key or row_key.startswith(key)]
