@@ -555,7 +555,7 @@ def import_files(conn, paths):
                 if found:
                     documents[doc] = found["document_id"]
                     plan.execute(cur, "update_document", (
-                        doc == "Reg. (EU) 2026/1546", item["effective"], item["effective"],
+                        item["effective"],
                         item["published"], item["url"], item.get("title"), documents[doc]))
                 else:
                     documents[doc] = insert_row(cur, "regulatory_documents", {
