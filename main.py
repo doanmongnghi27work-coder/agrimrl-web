@@ -3,16 +3,27 @@ import os
 import re
 import logging
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import threading
 from typing import Optional
+import bcrypt
+import jwt
 import psycopg2
 from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from db_helper import (
+    create_mrl_bulletin,
+    delete_mrl_bulletin,
+    ensure_mrl_bulletins_table,
+    list_mrl_bulletins,
+    update_mrl_bulletin,
+)
 
 # Giu nguyen chuoi ket noi Neon PostgreSQL cua ban tai day:
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
@@ -27,12 +38,75 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=False,
-    allow_methods=["GET", "OPTIONS"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 _pool_lock = threading.Lock()
 _db_pool: Optional[pool.ThreadedConnectionPool] = None
+_bulletin_schema_lock = threading.Lock()
+_bulletin_schema_ready = False
+_admin_bearer = HTTPBearer(auto_error=False)
+_BULLETIN_MARKETS = {"VN", "EU", "US", "KR", "JP", "CN", "CODEX", "ALL"}
+
+
+class MrlBulletinInput(BaseModel):
+    period: str
+    market: str
+    title: str
+    doc_number: Optional[str] = None
+    status: str = "active"
+    effective_date: Optional[date] = None
+    affected_commodities: Optional[str] = None
+    summary: Optional[str] = None
+    source_url: Optional[str] = None
+    is_published: bool = False
+
+
+class AdminLoginInput(BaseModel):
+    username: str
+    password: str
+
+
+def _ensure_bulletin_schema(conn):
+    global _bulletin_schema_ready
+    if _bulletin_schema_ready:
+        return
+    with _bulletin_schema_lock:
+        if not _bulletin_schema_ready:
+            ensure_mrl_bulletins_table(conn)
+            _bulletin_schema_ready = True
+
+
+def _validate_bulletin(values):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", values["period"]):
+        raise HTTPException(status_code=422, detail="period must use YYYY-MM format")
+    values["market"] = values["market"].strip().upper()
+    if values["market"] not in _BULLETIN_MARKETS:
+        raise HTTPException(status_code=422, detail="Unsupported market")
+    values["status"] = values["status"].strip().lower()
+    if values["status"] not in {"active", "upcoming"}:
+        raise HTTPException(status_code=422, detail="status must be active or upcoming")
+    values["title"] = values["title"].strip()
+    if not values["title"]:
+        raise HTTPException(status_code=422, detail="title is required")
+    return values
+
+
+def require_admin(credentials: Optional[HTTPAuthorizationCredentials] = Depends(_admin_bearer)):
+    secret = os.environ.get("ADMIN_SECRET_KEY", "").strip()
+    username = os.environ.get("ADMIN_USERNAME", "").strip()
+    if not secret or not username:
+        raise HTTPException(status_code=503, detail="Admin authentication is not configured")
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Admin login required", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        claims = jwt.decode(credentials.credentials, secret, algorithms=["HS256"])
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired admin token", headers={"WWW-Authenticate": "Bearer"}) from exc
+    if claims.get("sub") != username:
+        raise HTTPException(status_code=401, detail="Invalid admin token", headers={"WWW-Authenticate": "Bearer"})
+    return username
 
 
 def _get_pool() -> pool.ThreadedConnectionPool:
@@ -131,6 +205,94 @@ async def health_check():
         # Keep connection strings and provider details out of public responses.
         logger.error("Health check database query failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@app.post("/api/v1/admin/login")
+async def admin_login(payload: AdminLoginInput):
+    username = os.environ.get("ADMIN_USERNAME", "").strip()
+    password_hash = os.environ.get("ADMIN_PASSWORD_HASH", "").strip()
+    secret = os.environ.get("ADMIN_SECRET_KEY", "").strip()
+    if not username or not password_hash or not secret:
+        raise HTTPException(status_code=503, detail="Admin authentication is not configured")
+    try:
+        password_ok = bcrypt.checkpw(payload.password.encode("utf-8"), password_hash.encode("utf-8"))
+    except (ValueError, TypeError):
+        password_ok = False
+    if payload.username != username or not password_ok:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {"sub": username, "iat": now, "exp": now + timedelta(hours=12)},
+        secret,
+        algorithm="HS256",
+    )
+    return {"access_token": token, "token_type": "bearer", "expires_in": 43200}
+
+
+@app.get("/api/v1/bulletins")
+async def get_public_bulletins(
+    period: Optional[str] = Query(default=None),
+    market: str = Query(default="all"),
+):
+    clean_period = None if not period or period.lower() == "all" else period
+    if clean_period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", clean_period):
+        raise HTTPException(status_code=422, detail="period must use YYYY-MM format")
+    clean_market = market.strip().upper()
+    if clean_market not in _BULLETIN_MARKETS:
+        raise HTTPException(status_code=422, detail="Unsupported market")
+    with db_session() as conn:
+        _ensure_bulletin_schema(conn)
+        return list_mrl_bulletins(conn, clean_period, clean_market, published_only=True)
+
+
+@app.get("/api/v1/admin/bulletins")
+async def get_admin_bulletins(
+    period: str = Query(default="all"),
+    market: str = Query(default="all"),
+    _admin: str = Depends(require_admin),
+):
+    clean_period = None if period.lower() == "all" else period
+    if clean_period and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", clean_period):
+        raise HTTPException(status_code=422, detail="period must use YYYY-MM format")
+    clean_market = market.strip().upper()
+    if clean_market not in _BULLETIN_MARKETS:
+        raise HTTPException(status_code=422, detail="Unsupported market")
+    with db_session() as conn:
+        _ensure_bulletin_schema(conn)
+        return list_mrl_bulletins(conn, clean_period, clean_market, published_only=False)
+
+
+@app.post("/api/v1/admin/bulletins")
+async def post_admin_bulletin(payload: MrlBulletinInput, _admin: str = Depends(require_admin)):
+    values = _validate_bulletin(payload.dict())
+    with db_session() as conn:
+        _ensure_bulletin_schema(conn)
+        return create_mrl_bulletin(conn, values)
+
+
+@app.put("/api/v1/admin/bulletins/{bulletin_id}")
+async def put_admin_bulletin(
+    bulletin_id: int,
+    payload: MrlBulletinInput,
+    _admin: str = Depends(require_admin),
+):
+    values = _validate_bulletin(payload.dict())
+    with db_session() as conn:
+        _ensure_bulletin_schema(conn)
+        row = update_mrl_bulletin(conn, bulletin_id, values)
+        if not row:
+            raise HTTPException(status_code=404, detail="Bulletin not found")
+        return row
+
+
+@app.delete("/api/v1/admin/bulletins/{bulletin_id}")
+async def delete_admin_bulletin(bulletin_id: int, _admin: str = Depends(require_admin)):
+    with db_session() as conn:
+        _ensure_bulletin_schema(conn)
+        row = delete_mrl_bulletin(conn, bulletin_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Bulletin not found")
+        return {"deleted": row["id"]}
 
 
 @app.get("/api/v1/stats")
