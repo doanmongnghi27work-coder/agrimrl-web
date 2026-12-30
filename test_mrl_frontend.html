@@ -826,7 +826,7 @@
                 <span><span className="block text-lg font-black tracking-tight text-slate-950">AGRI<span className="text-orange-500">MRL</span></span><span className="block text-[10px] font-semibold tracking-[.16em] text-slate-500">GLOBAL RESIDUE LOOKUP</span></span>
               </button>
               <nav className="flex flex-wrap items-center gap-1" aria-label="Điều hướng chính">
-                {[["database", "MRL theo Nông sản"], ["ingredient", "MRL theo Hợp chất"], ["news", "Văn bản quy định"], ["check", "Check kiểm nghiệm"]].map(([key, label]) => {
+                {[["database", "MRL theo Nông sản"], ["ingredient", "MRL theo Hợp chất"], ["news", "Tin tức"], ["check", "Check kiểm nghiệm"]].map(([key, label]) => {
                   const active = key === "ingredient" ? page === "database" && viewMode === "ingredient" : key === "database" ? page === "database" && viewMode === "commodity" : page === key;
                   return <button key={key} type="button" onClick={() => {
                     if (key === "check") setSelectedMarkets(MARKET_ORDER);
@@ -1223,7 +1223,7 @@
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
                     <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Chọn nhanh:</span>
-                    {commodities.map((c) => {
+                    {commodities.filter((c) => ["FI 0345", "FI 0332", "FI 0351", "FI 0353", "FC 0004", "FI 0327", "VP 0526", "VO 0447"].includes((c.codex_code || "").trim().toUpperCase())).map((c) => {
                       const isSel = c.commodity_id === selectedCommodityId;
                       const labelVi = getCommodityVi(c);
                       return (
