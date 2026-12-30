@@ -52,7 +52,9 @@
 
   <script type="text/babel">
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
-    const API_BASE = "/api/v1";
+    const API_BASE = window.location.protocol === "file:"
+  ? "https://agrimrls.onrender.com/api/v1"
+  : "/api/v1";
 
     const AVAILABLE_MARKETS = [
       { code: "VN", label: "Việt Nam (BNNMT/BYT)", short: "Việt Nam" },
