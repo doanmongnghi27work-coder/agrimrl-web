@@ -6,6 +6,101 @@ import psycopg2
 from psycopg2.extras import RealDictCursor, execute_values
 
 
+def ensure_mrl_bulletins_table(conn):
+    """Create the monthly bulletin table when the bulletin API is first used."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mrl_bulletins (
+                id SERIAL PRIMARY KEY,
+                period VARCHAR(7) NOT NULL,
+                market VARCHAR(20) NOT NULL,
+                title TEXT NOT NULL,
+                doc_number TEXT,
+                status VARCHAR(20) NOT NULL DEFAULT 'active',
+                effective_date DATE,
+                affected_commodities TEXT,
+                summary TEXT,
+                source_url TEXT,
+                is_published BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ DEFAULT NOW(),
+                updated_at TIMESTAMPTZ DEFAULT NOW(),
+                CONSTRAINT mrl_bulletins_period_format CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+                CONSTRAINT mrl_bulletins_market_valid CHECK (market IN ('VN', 'EU', 'US', 'KR', 'JP', 'CN', 'CODEX', 'ALL')),
+                CONSTRAINT mrl_bulletins_status_valid CHECK (status IN ('upcoming', 'active'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_mrl_bulletins_public_period_market
+                ON mrl_bulletins (period DESC, market)
+                WHERE is_published = TRUE;
+        """)
+    conn.commit()
+
+
+def list_mrl_bulletins(conn, period=None, market=None, published_only=False):
+    clauses = []
+    params = []
+    if period:
+        clauses.append("period = %s")
+        params.append(period)
+    if market and market != "ALL":
+        clauses.append("market IN (%s, 'ALL')")
+        params.append(market)
+    if published_only:
+        clauses.append("is_published = TRUE")
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, period, market, title, doc_number, status, effective_date::text AS effective_date, "
+            "affected_commodities, summary, source_url, is_published, created_at::text AS created_at, "
+            "updated_at::text AS updated_at FROM mrl_bulletins" + where + " ORDER BY period DESC, "
+            "effective_date DESC NULLS LAST, market, id DESC;",
+            tuple(params),
+        )
+        items = cur.fetchall()
+        period_filter = " WHERE is_published = TRUE" if published_only else ""
+        cur.execute("SELECT DISTINCT period FROM mrl_bulletins" + period_filter + " ORDER BY period DESC;")
+        available_periods = [row["period"] for row in cur.fetchall()]
+    return {"items": items, "available_periods": available_periods}
+
+
+def create_mrl_bulletin(conn, values):
+    with conn.cursor() as cur:
+        cur.execute("""
+            INSERT INTO mrl_bulletins (
+                period, market, title, doc_number, status, effective_date,
+                affected_commodities, summary, source_url, is_published
+            ) VALUES (
+                %(period)s, %(market)s, %(title)s, %(doc_number)s, %(status)s, %(effective_date)s,
+                %(affected_commodities)s, %(summary)s, %(source_url)s, %(is_published)s
+            )
+            RETURNING id, period, market, title, doc_number, status, effective_date::text AS effective_date,
+                      affected_commodities, summary, source_url, is_published,
+                      created_at::text AS created_at, updated_at::text AS updated_at;
+        """, values)
+        return cur.fetchone()
+
+
+def update_mrl_bulletin(conn, bulletin_id, values):
+    with conn.cursor() as cur:
+        cur.execute("""
+            UPDATE mrl_bulletins SET
+                period = %(period)s, market = %(market)s, title = %(title)s,
+                doc_number = %(doc_number)s, status = %(status)s, effective_date = %(effective_date)s,
+                affected_commodities = %(affected_commodities)s, summary = %(summary)s,
+                source_url = %(source_url)s, is_published = %(is_published)s, updated_at = NOW()
+            WHERE id = %(id)s
+            RETURNING id, period, market, title, doc_number, status, effective_date::text AS effective_date,
+                      affected_commodities, summary, source_url, is_published,
+                      created_at::text AS created_at, updated_at::text AS updated_at;
+        """, {**values, "id": bulletin_id})
+        return cur.fetchone()
+
+
+def delete_mrl_bulletin(conn, bulletin_id):
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM mrl_bulletins WHERE id = %s RETURNING id;", (bulletin_id,))
+        return cur.fetchone()
+
+
 def get_db_connection():
     db_url = os.environ.get("DATABASE_URL", "").strip()
     if not db_url:
