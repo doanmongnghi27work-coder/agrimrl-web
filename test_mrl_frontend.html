@@ -503,7 +503,7 @@
           if (substanceTab === "pesticide" && /(pollut|contamin|heavy metal|mycotoxin|dioxin)/.test(substanceType)) return false;
           if (onlyBannedInComm && !row.is_banned_in_vn) return false;
           if (onlyRegulatedInComm) {
-            const hasRule = selectedMarkets.some((mCode) => !!row.markets?.[mCode]);
+            const hasRule = selectedMarkets.some((mCode) => { const c = row.markets?.[mCode]; return !!c && ((c.current_mrl !== null && c.current_mrl !== undefined) || Boolean(c.current_mrl_text && String(c.current_mrl_text).trim()) || (c.upcoming_mrl !== null && c.upcoming_mrl !== undefined) || Boolean(c.upcoming_mrl_text && String(c.upcoming_mrl_text).trim())); });
             if (!hasRule) return false;
           }
           if (!q) return true;
