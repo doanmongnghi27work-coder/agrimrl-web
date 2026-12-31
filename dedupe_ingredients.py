@@ -147,22 +147,29 @@ def _merge_mrl_records(cur, duplicate_ids, keeper_id):
     pk = _primary_key(cur, "mrl_records")
     if not pk:
         raise RuntimeError("mrl_records has no primary key; refusing merge")
-    moved = collapsed = 0
+    all_losers = []
+    all_winner_updates = []
     for key_rows in groups.values():
         winner = min(key_rows, key=lambda row: (
             float(row["mrl_value"]) if row.get("mrl_value") is not None else float("inf"),
             str(row.get("valid_from") or "")))
-        losers = [row for row in key_rows if row is not winner]
-        _delete_by_primary_keys(cur, "mrl_records", pk, losers)
-        if losers:
-            collapsed += len(losers)
+        for row in key_rows:
+            if row is not winner:
+                all_losers.append(row)
         if str(winner["ingredient_id"]) != keeper_id:
-            predicate = sql.SQL(" AND ").join(
-                sql.SQL("{}::text = %s").format(sql.Identifier(column)) for column in pk)
-            cur.execute(sql.SQL("UPDATE mrl_records SET ingredient_id = %s WHERE {}").format(predicate),
-                        (keeper_id, *[str(winner[column]) for column in pk]))
-            moved += 1
-    return {"mrl_rows_moved": moved, "mrl_rows_collapsed": collapsed}
+            all_winner_updates.append(winner)
+    if all_losers:
+        _delete_by_primary_keys(cur, "mrl_records", pk, all_losers)
+    if all_winner_updates:
+        if len(pk) == 1:
+            query = sql.SQL("UPDATE mrl_records SET ingredient_id = %s WHERE {}::text = ANY(%s)").format(sql.Identifier(pk[0]))
+            cur.execute(query, (keeper_id, [str(row[pk[0]]) for row in all_winner_updates]))
+        else:
+            for winner in all_winner_updates:
+                predicate = sql.SQL(" AND ").join(sql.SQL("{}::text = %s").format(sql.Identifier(col)) for col in pk)
+                cur.execute(sql.SQL("UPDATE mrl_records SET ingredient_id = %s WHERE {}").format(predicate),
+                            (keeper_id, *[str(winner[col]) for col in pk]))
+    return {"mrl_rows_moved": len(all_winner_updates), "mrl_rows_collapsed": len(all_losers)}              
 
 
 def _merge_market_status(cur, duplicate_ids, keeper_id):
