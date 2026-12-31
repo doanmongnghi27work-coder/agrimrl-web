@@ -240,6 +240,7 @@ def audit_or_dedupe(apply=False):
                     for table, column in fks:
                         if (table, column) in handled:
                             continue
+                        if table == "active_ingredients": continue
                         cur.execute(sql.SQL("UPDATE {} SET {} = %s WHERE {}::text = ANY(%s)").format(
                             sql.Identifier(table), sql.Identifier(column), sql.Identifier(column)),
                             (keeper_id, duplicate_ids))
