@@ -23,7 +23,7 @@ class ImportPlan:
         self.queries = {
             "commodities": sql.SQL("SELECT {} FROM commodities ORDER BY commodity_id").format(
                 sql.SQL(", ").join(map(sql.Identifier, commodity_cols))),
-            "ingredients": sql.SQL("SELECT slug, ingredient_id FROM active_ingredients"),
+            "ingredients": sql.SQL("SELECT slug, ingredient_id, standard_name_en FROM active_ingredients"),
             "find_ingredient": sql.SQL("SELECT ingredient_id FROM active_ingredients WHERE slug = %s"),
             "find_document": sql.SQL("""SELECT document_id FROM regulatory_documents
                 WHERE market_code = %s AND document_number = %s LIMIT 1"""),

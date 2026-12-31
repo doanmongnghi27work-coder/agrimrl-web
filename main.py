@@ -732,6 +732,7 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
                 "previous_is_lod": False,
                 "previous_doc_number": None,
                 "upcoming_mrl": None,
+                "upcoming_is_default_mrl": False,
                 "upcoming_is_lod": False,
                 "upcoming_effective_date": None,
                 "upcoming_doc_number": None,
@@ -772,6 +773,7 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
         "previous_doc_number": previous_rec["document_number"] if previous_rec else None,
         "upcoming_mrl": float(upcoming_rec["mrl_value"]) if (upcoming_rec and upcoming_rec["mrl_value"] is not None and not upcoming_rec.get("mrl_value_text")) else None,
         "upcoming_mrl_text": upcoming_rec.get("mrl_value_text") if upcoming_rec else None,
+        "upcoming_is_default_mrl": bool(upcoming_rec["is_default_mrl"]) if upcoming_rec else False,
         "upcoming_is_lod": bool(upcoming_rec["is_lod"]) if upcoming_rec else False,
         "upcoming_effective_date": str(upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) if upcoming_rec and (upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) else None,
         "upcoming_doc_number": upcoming_rec["document_number"] if upcoming_rec else None,
@@ -1001,14 +1003,21 @@ async def get_commodity_matrix(
                 markets_obj = {}
                 has_regulation = False
                 for m_code in market_list:
+                    cell_records = grouped.get((ing_id, m_code), [])
                     cell = build_cell_payload(
-                        grouped.get((ing_id, m_code), []),
+                        cell_records,
                         ing_id,
                         m_code,
                         status_map.get((ing_id, m_code)),
                     )
                     markets_obj[m_code] = cell
-                    if cell is not None:
+                    has_current_mrl = bool(cell) and (
+                        (cell.get("current_mrl") is not None or cell.get("current_mrl_text"))
+                        and not cell.get("is_default_mrl"))
+                    has_upcoming_mrl = bool(cell) and (
+                        (cell.get("upcoming_mrl") is not None or cell.get("upcoming_mrl_text"))
+                        and not cell.get("upcoming_is_default_mrl"))
+                    if has_current_mrl or has_upcoming_mrl:
                         has_regulation = True
 
                 if only_regulated and not has_regulation:

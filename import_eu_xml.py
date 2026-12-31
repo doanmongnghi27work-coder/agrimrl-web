@@ -11,7 +11,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from decimal import Decimal
 
-from db_helper import get_db_connection, make_slug
+from db_helper import (canonical_ingredient_key, ensure_full_ingredient_names, get_db_connection,
+                       ingredient_names_match, make_slug)
 from psycopg2 import sql
 from psycopg2.extras import execute_values
 from eu_required_columns import RequiredDefaults, load_required_columns, insert_row
@@ -20,11 +21,8 @@ from eu_import_plan import ImportPlan, BASE
 
 
 def ingredient_name(residue_name):
-    # The combined historical definition is expressed as carbendazim.
-    # Keep the full definition on the MRL record.
-    if residue_name.lower().startswith("carbendazim and benomyl (sum of benomyl and carbendazim expressed as carbendazim)"):
-        return "Carbendazim"
-    return re.sub(r"(?:\s*\([FR]\))+\s*$", "", residue_name, flags=re.I).strip()
+    # Preserve the source spelling and residue qualifiers for display.
+    return re.sub(r"\s+", " ", str(residue_name or "")).strip()
 
 
 def parse_date(value):
@@ -462,6 +460,7 @@ def load_commodity_matcher(cur, schema, plan):
 def import_files(conn, paths):
     today = dt.date.today()
     stats = dict(read=0, matched=0, unmatched=0, skipped=0, inserted=0, updated=0)
+    ensure_full_ingredient_names(conn)
     with conn.cursor() as cur:
         # Serialize importer runs through the transaction, including the preflight.
         cur.execute("SELECT pg_advisory_xact_lock(hashtext('agrimrl:eu-xml-import'))")
@@ -494,7 +493,9 @@ def import_files(conn, paths):
         plan.execute(cur, "stage")
         # Load existing slugs once to avoid a database round trip per known ingredient.
         plan.execute(cur, "ingredients")
-        ingredients = {row["slug"]: row["ingredient_id"] for row in cur.fetchall()}
+        ingredients = {}
+        for row in cur.fetchall():
+            ingredients.setdefault(canonical_ingredient_key(row["standard_name_en"]), row)
         documents = {}
         batch = []
 
@@ -533,21 +534,43 @@ def import_files(conn, paths):
             if item["document"] == "Reg. (EU) 2026/1546" and code == "0163030":
                 mango_document_rows += 1
             standard_name = ingredient_name(item["name"])
+            canonical_key = canonical_ingredient_key(standard_name)
             slug = make_slug(standard_name)
-            if not slug:
+            if not canonical_key or not slug:
                 stats["skipped"] += 1
                 continue
-            if slug not in ingredients:
+            matched = ingredients.get(canonical_key)
+            if matched is None:
+                matched = next((row for row in ingredients.values()
+                                if ingredient_names_match(standard_name, row["standard_name_en"])), None)
+            if matched is None:
                 plan.execute(cur, "find_ingredient", (slug,))
                 found = cur.fetchone()
-                if not found:
+                if found:
+                    cur.execute("SELECT ingredient_id, slug, standard_name_en FROM active_ingredients WHERE ingredient_id = %s", (found["ingredient_id"],))
+                    matched = cur.fetchone()
+                else:
                     insert_row(cur, "active_ingredients", {
-                        "slug": slug, "standard_name_en": standard_name[:100],
+                        "slug": slug, "standard_name_en": standard_name,
                         "cas_number": item["cas"], "is_banned_in_vn": False,
                     }, defaults, conflict_slug=True)
                     plan.execute(cur, "find_ingredient", (slug,))
                     found = cur.fetchone()
-                ingredients[slug] = found["ingredient_id"]
+                    cur.execute("SELECT ingredient_id, slug, standard_name_en FROM active_ingredients WHERE ingredient_id = %s", (found["ingredient_id"],))
+                    matched = cur.fetchone()
+                if matched is None:
+                    raise RuntimeError("Could not resolve inserted EU ingredient: " + standard_name)
+                ingredients[canonical_ingredient_key(matched["standard_name_en"])] = matched
+            ingredients[canonical_key] = matched
+            # Prefer the complete qualified name from the official EU source when
+            # the current canonical row is an unqualified workbook spelling.
+            if re.search(r"\(\s*(?:R\s*,\s*F|R|F)\s*\)", standard_name, re.I) and not re.search(
+                    r"\(\s*(?:R\s*,\s*F|R|F)\s*\)", matched["standard_name_en"] or "", re.I):
+                display_name = standard_name
+                cur.execute("UPDATE active_ingredients SET standard_name_en = %s WHERE ingredient_id = %s",
+                            (display_name, matched["ingredient_id"]))
+                matched["standard_name_en"] = display_name
+                ingredients[canonical_key] = matched
             doc = item["document"]
             if doc not in documents:
                 plan.execute(cur, "find_document", ("EU", doc))
@@ -569,7 +592,7 @@ def import_files(conn, paths):
             for target in targets:
                 mrl_counts[target] += 1
                 row = dict(zip(BASE, (
-                    ingredients[slug], target, documents[doc], value, lod, False,
+                    matched["ingredient_id"], target, documents[doc], value, lod, False,
                     status, start, item["residue"], item["notes"],
                 )))
                 row["market_code"] = "EU"

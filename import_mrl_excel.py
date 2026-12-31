@@ -16,7 +16,8 @@ import openpyxl
 from psycopg2 import sql
 from psycopg2.extras import Json, execute_values
 
-from db_helper import get_db_connection, make_slug
+from db_helper import (canonical_ingredient_key, ensure_full_ingredient_names, get_db_connection,
+                       ingredient_names_match, make_slug)
 from eu_import_schema import introspect_schema, status_policy
 from eu_required_columns import RequiredDefaults
 from import_eu_xml import (
@@ -198,7 +199,7 @@ def latest_eu_xml_values(matcher):
 
 def ingredient_match_slugs(name):
     canonical = eu_ingredient_name(name)
-    candidates = [canonical]
+    candidates = [canonical_ingredient_key(name), name, canonical]
     folded = canonical.casefold()
     if " (sum of " in folded:
         candidates.append(canonical[:folded.index(" (sum of ")].strip())
@@ -289,11 +290,11 @@ def workbook_rows(path):
 
 
 def workbook_row_slugs(excel_rows):
-    """Use one stable ingredient slug per normalized name in a sheet."""
+    """Use internal canonical keys for sheet-local matching, never for display."""
     result = {}
     for sheet_name, _, row_number, ingredient, _, _ in excel_rows:
         crop = sheet_name.strip()
-        base_slug = make_slug(ingredient)
+        base_slug = canonical_ingredient_key(ingredient)
         result[(crop, row_number)] = base_slug
     return result
 
@@ -332,7 +333,7 @@ def workbook_counts(path):
             parsed = parse_mrl(row[index])
             if parsed is None:
                 continue
-            key = (clean_sheet_name, market, make_slug(name))
+            key = (clean_sheet_name, market, canonical_ingredient_key(name))
             previous = unique_cells.get(key)
             if previous is None or (parsed[3] is None and previous[1][3] is not None) or (
                     parsed[3] is None and previous[1][3] is None and parsed[0] < previous[1][0]):
@@ -361,7 +362,7 @@ def expected_verification_records(path):
         for index, market in columns.items():
             parsed = parse_mrl(row[index] if index < len(row) else None)
             if parsed is not None:
-                key = (sheet.strip(), market, make_slug(name))
+                key = (sheet.strip(), market, canonical_ingredient_key(name))
                 previous = records_by_key.get(key)
                 if previous is None or (parsed[3] is None and previous[1][3] is not None) or (
                         parsed[3] is None and previous[1][3] is None and parsed[0] < previous[1][0]):
@@ -380,7 +381,7 @@ def compare_verification_records(expected, actual):
         for item in rows:
             name, value, is_lod, is_default = item[:4]
             value_text = item[4] if len(item) > 4 else None
-            key = expected_name_key(name)
+            key = canonical_ingredient_key(name)
             names.setdefault(key, name)
             result[key][(Decimal(str(value)), bool(is_lod), bool(is_default), value_text)] += 1
         return result, names
@@ -418,12 +419,13 @@ def render_json(url, timeout=60, attempts=3):
 def load_db_cache(cur, markets, commodity_ids, pending):
     cur.execute("SELECT * FROM active_ingredients")
     active_rows = cur.fetchall()
-    active_by_slug = {row["slug"]: row for row in active_rows}
+    active_by_slug = {canonical_ingredient_key(row.get("standard_name_en")): row for row in active_rows}
     cur.execute("SELECT * FROM regulatory_documents")
     document_rows = cur.fetchall()
     documents = {(row["market_code"], row["document_number"]): row for row in document_rows}
-    ingredient_ids = sorted({id_text(active_by_slug[record["slug"]]["ingredient_id"])
-                             for record in pending.values() if record["slug"] in active_by_slug})
+    ingredient_ids = sorted({id_text(match_cached_ingredient(active_by_slug, record["name"])["ingredient_id"])
+                             for record in pending.values()
+                             if match_cached_ingredient(active_by_slug, record["name"]) is not None})
     selected_commodity_ids = sorted({id_text(value) for value in commodity_ids if value})
     if ingredient_ids and selected_commodity_ids:
         cur.execute("""
@@ -447,6 +449,14 @@ def load_db_cache(cur, markets, commodity_ids, pending):
     return active_by_slug, documents, mrl_by_combo, mrl_by_source
 
 
+def match_cached_ingredient(cache, name):
+    exact = cache.get(canonical_ingredient_key(name))
+    if exact:
+        return exact
+    return next((row for row in cache.values()
+                 if ingredient_names_match(name, row.get("standard_name_en"))), None)
+
+
 def import_workbook(path, dry_run=False):
     path = Path(path)
     if not path.is_file() or path.suffix.lower() != ".xlsx":
@@ -466,6 +476,7 @@ def import_workbook(path, dry_run=False):
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('agrimrl:mrl-excel-import'))")
+            ensure_full_ingredient_names(conn)
             cur.execute("ALTER TABLE mrl_records ADD COLUMN IF NOT EXISTS mrl_value_text TEXT")
             schema = introspect_schema(cur)
             if schema.errors:
@@ -531,7 +542,7 @@ def import_workbook(path, dry_run=False):
                         counts[(crop, market)]["skipped_empty_name"] += 1
                         continue
                     key = (slug, commodity_id, market)
-                    duplicate_key = (make_slug(ingredient), commodity_id, market)
+                    duplicate_key = (canonical_ingredient_key(ingredient), commodity_id, market)
                     is_duplicate = duplicate_key in seen_mrl_keys
                     seen_mrl_keys.add(duplicate_key)
                     record = {"slug": slug, "name": ingredient, "commodity_id": commodity_id,
@@ -567,7 +578,7 @@ def import_workbook(path, dry_run=False):
                 cas_match = CAS_RE.search(name)
                 cas_number = cas_match.group(0) if cas_match else None
                 additions = aliases_from_cell_values(name, cas_number)
-                existing = active_by_slug.get(slug)
+                existing = match_cached_ingredient(active_by_slug, name)
                 if existing:
                     changes = {}
                     if cas_number and "cas_number" in schema.columns["active_ingredients"] and not existing.get("cas_number"):
@@ -582,7 +593,7 @@ def import_workbook(path, dry_run=False):
                         ingredient_updates.append(({"ingredient_id": existing["ingredient_id"]}, changes))
                         existing.update(changes)
                 else:
-                    values = {"slug": slug, "standard_name_en": name[:100]}
+                    values = {"slug": make_slug(canonical_ingredient_key(name)), "standard_name_en": name}
                     if "cas_number" in schema.columns["active_ingredients"]:
                         values["cas_number"] = cas_number
                     if "is_banned_in_vn" in schema.columns["active_ingredients"]:
@@ -597,13 +608,9 @@ def import_workbook(path, dry_run=False):
             inserted_ingredients = bulk_insert(cur, "active_ingredients", ingredient_new,
                                                list(ingredient_new[0]) if ingredient_new else [],
                                                ingredient_returning, ingredient_conflict)
-            for row in inserted_ingredients:
-                active_by_slug[row["slug"]] = row
-            # A concurrent insert is prevented by the advisory lock; refresh any conflict rows in one query.
-            missing_slugs = [slug for slug in ingredient_inputs if slug not in active_by_slug]
-            if missing_slugs:
-                cur.execute("SELECT * FROM active_ingredients WHERE slug = ANY(%s)", (missing_slugs,))
-                active_by_slug.update({row["slug"]: row for row in cur.fetchall()})
+            # Refresh the canonical lookup while retaining every source spelling in standard_name_en.
+            cur.execute("SELECT * FROM active_ingredients")
+            active_by_slug = {canonical_ingredient_key(row.get("standard_name_en")): row for row in cur.fetchall()}
             print("STEP active_ingredients_upsert new=" + str(len(inserted_ingredients)) +
                   " updated=" + str(len(ingredient_updates)) + " elapsed_seconds=" +
                   format(time.perf_counter() - step_started, ".2f"), flush=True)
@@ -675,7 +682,10 @@ def import_workbook(path, dry_run=False):
             commodity_id_values = {id_text(row["commodity_id"]): row["commodity_id"] for row in commodity_rows}
             broad_unique = schema.is_unique("mrl_records", ("ingredient_id", "commodity_id", "market_code"))
             for record in pending.values():
-                ingredient_id = active_by_slug[record["slug"]]["ingredient_id"]
+                matched_ingredient = match_cached_ingredient(active_by_slug, record["name"])
+                if not matched_ingredient:
+                    raise ValueError("Could not resolve active ingredient after upsert: " + record["name"])
+                ingredient_id = matched_ingredient["ingredient_id"]
                 commodity_id = commodity_id_values[record["commodity_id"]]
                 market = record["market"]
                 doc_id = doc_id_by_market[market]

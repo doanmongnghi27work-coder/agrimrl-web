@@ -127,6 +127,59 @@ def make_slug(name_en: str) -> str:
     return f"{text[:81]}-{digest}"
 
 
+def canonical_ingredient_key(name: str) -> str:
+    """Internal match key; never use this value as a display name."""
+    text = re.sub(r"\s+", " ", str(name or "")).strip().casefold()
+    text = re.sub(r"\s*\(sum\s+of\s+[^)]*\)", "", text, flags=re.I)
+    suffixes = (
+        r"\s*\(\s*r\s*,\s*f\s*\)\s*$",
+        r"\s*\(\s*r\s*\)\s*,\s*\(\s*f\s*\)\s*$",
+        r"\s*\(\s*r\s*\)\s*$",
+        r"\s*\(\s*f\s*\)\s*$",
+    )
+    changed = True
+    while changed:
+        changed = False
+        for pattern in suffixes:
+            cleaned, count = re.subn(pattern, "", text, count=1, flags=re.I)
+            if count:
+                text = cleaned.strip()
+                changed = True
+                break
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def ingredient_names_match(left: str, right: str) -> bool:
+    """Match exact canonical names, plus likely 100-character DB truncations."""
+    a, b = canonical_ingredient_key(left), canonical_ingredient_key(right)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    left_raw, right_raw = str(left or "").strip(), str(right or "").strip()
+    if len(left_raw) >= 98 and len(a) >= 90 and b.startswith(a):
+        return True
+    if len(right_raw) >= 98 and len(b) >= 90 and a.startswith(b):
+        return True
+    return False
+
+
+def ensure_full_ingredient_names(conn) -> bool:
+    """Expand the display-name field to TEXT so official qualifiers are retained."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT data_type FROM information_schema.columns
+            WHERE table_schema = ANY(current_schemas(false))
+              AND table_name = 'active_ingredients' AND column_name = 'standard_name_en'
+            ORDER BY array_position(current_schemas(false), table_schema::name) LIMIT 1
+        """)
+        row = cur.fetchone()
+        if row and row["data_type"] == "character varying":
+            cur.execute("ALTER TABLE active_ingredients ALTER COLUMN standard_name_en TYPE TEXT")
+            return True
+    return False
+
+
 def get_commodity_map(conn) -> dict:
     """Tra ve dict anh xa name_en.lower() -> commodity_id."""
     with conn.cursor() as cur:
@@ -169,17 +222,26 @@ def get_or_create_document(
 
 def bulk_ensure_ingredients(conn, standard_names):
     """Ensure a market master list exists with one database round-trip."""
-    cleaned = []
-    seen = set()
+    cleaned_by_key = {}
     for raw in standard_names or []:
         name = re.sub(r"\s+", " ", (raw or "").strip())
         if not name:
             continue
-        slug = make_slug(name)
-        if not slug or slug in seen:
+        key = canonical_ingredient_key(name)
+        slug = make_slug(key)
+        if not key or not slug:
             continue
-        seen.add(slug)
-        cleaned.append((slug, name[:100], False))
+        cleaned_by_key.setdefault(key, (slug, name, False))
+    if not cleaned_by_key:
+        return 0
+
+    ensure_full_ingredient_names(conn)
+    with conn.cursor() as cur:
+        cur.execute("SELECT standard_name_en FROM active_ingredients")
+        existing_names = [row["standard_name_en"] for row in cur.fetchall()]
+    existing_keys = {canonical_ingredient_key(name) for name in existing_names}
+    cleaned = [value for key, value in cleaned_by_key.items()
+               if key not in existing_keys and not any(ingredient_names_match(value[1], name) for name in existing_names)]
     if not cleaned:
         return 0
 
@@ -203,15 +265,36 @@ def get_or_create_ingredient(
     cas_number: str = None,
     ing_cache: dict = None,
 ) -> str:
-    """Tim hoac tao hoat chat theo slug, tra ve ingredient_id."""
+    """Find by an internal canonical key while preserving the stored display name."""
     clean_name = re.sub(r"\s+", " ", (standard_name_en or "").strip())
-    slug = make_slug(clean_name)
-    if not slug:
+    key = canonical_ingredient_key(clean_name)
+    slug = make_slug(key)
+    if not key or not slug:
         return None
-    db_name = clean_name[:100]
-
-    if ing_cache is not None and slug in ing_cache:
-        return ing_cache[slug]
+    cache = ing_cache if ing_cache is not None else {}
+    if not cache.get("__canonical_loaded__"):
+        ensure_full_ingredient_names(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT ingredient_id::text AS ingredient_id, standard_name_en FROM active_ingredients")
+            existing_rows = cur.fetchall()
+        cache["__canonical_rows__"] = existing_rows
+        for row in existing_rows:
+            cache.setdefault(canonical_ingredient_key(row["standard_name_en"]), row["ingredient_id"])
+        cache["__canonical_loaded__"] = True
+    match = next((row for row in cache.get("__canonical_rows__", [])
+                  if ingredient_names_match(clean_name, row["standard_name_en"])), None)
+    if match:
+        qualified = re.search(r"\(\s*(?:R\s*,\s*F|R|F)\s*\)", clean_name, re.I)
+        already_qualified = re.search(r"\(\s*(?:R\s*,\s*F|R|F)\s*\)", match["standard_name_en"] or "", re.I)
+        if qualified and not already_qualified:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE active_ingredients SET standard_name_en = %s WHERE ingredient_id::text = %s",
+                            (clean_name, str(match["ingredient_id"])))
+            match["standard_name_en"] = clean_name
+        cache[key] = match["ingredient_id"]
+        return match["ingredient_id"]
+    if key in cache:
+        return cache[key]
 
     with conn.cursor() as cur:
         cur.execute("""
@@ -227,13 +310,17 @@ def get_or_create_ingredient(
             cur.execute("""
                 INSERT INTO active_ingredients (slug, standard_name_en, cas_number, is_banned_in_vn)
                 VALUES (%s, %s, %s, FALSE)
-                ON CONFLICT (slug) DO UPDATE SET standard_name_en = EXCLUDED.standard_name_en
+                ON CONFLICT (slug) DO NOTHING
                 RETURNING ingredient_id::text AS ingredient_id;
-            """, (slug, db_name, cas_number))
-            ing_id = cur.fetchone()["ingredient_id"]
-
-    if ing_cache is not None:
-        ing_cache[slug] = ing_id
+            """, (slug, clean_name, cas_number))
+            inserted = cur.fetchone()
+            if inserted:
+                ing_id = inserted["ingredient_id"]
+            else:
+                cur.execute("SELECT ingredient_id::text AS ingredient_id FROM active_ingredients WHERE slug = %s LIMIT 1", (slug,))
+                ing_id = cur.fetchone()["ingredient_id"]
+    cache[key] = ing_id
+    cache.setdefault("__canonical_rows__", []).append({"ingredient_id": ing_id, "standard_name_en": clean_name})
     return ing_id
 
 
