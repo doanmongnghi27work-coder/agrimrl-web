@@ -64,6 +64,7 @@
       { code: "JP", label: "Nhật Bản (JFCRF)", short: "Nhật Bản" },
       { code: "CN", label: "Trung Quốc (GB 2763)", short: "Trung Quốc" },
       { code: "CODEX", label: "Codex (CAC)", short: "Codex" },
+      { code: "AUS", label: "Úc (APVMA–FSANZ)", short: "Úc" },
     ];
     const MARKET_ORDER = AVAILABLE_MARKETS.map((m) => m.code);
     const MARKET_MAP = Object.fromEntries(AVAILABLE_MARKETS.map((m) => [m.code, m]));
@@ -158,10 +159,15 @@
       const [adminError, setAdminError] = useState("");
       const [adminNotice, setAdminNotice] = useState("");
       const [adminRefresh, setAdminRefresh] = useState(0);
+      const [adminPanel, setAdminPanel] = useState("post");
+      const [comparisonPaste, setComparisonPaste] = useState("");
+      const [adminImportFile, setAdminImportFile] = useState(null);
+      const [adminImportResult, setAdminImportResult] = useState(null);
+      const [adminMrlForm, setAdminMrlForm] = useState({ commodity_id: "", ingredient_id: "", market_code: "AUS", mrl_value: "", valid_from: "", status: "active", is_lod: false, is_default_mrl: false });
       const [editingBulletinId, setEditingBulletinId] = useState(null);
       const [bulletinForm, setBulletinForm] = useState(() => ({
         period: new Date().toISOString().slice(0, 7), market: "ALL", title: "", doc_number: "",
-        status: "active", effective_date: "", affected_commodities: "", summary: "", source_url: "", is_published: false,
+        status: "active", effective_date: "", affected_commodities: "", summary: "", content_text: "", comparison_rows: [], image_data_url: "", source_url: "", is_published: false,
       }));
       const [loadAttempt, setLoadAttempt] = useState(0);
       const [newsMarket, setNewsMarket] = useState("ALL"); const [regDocs, setRegDocs] = useState([]); const [regDocsLoading, setRegDocsLoading] = useState(false); const [regDocsError, setRegDocsError] = useState(""); const [regDocsRetry, setRegDocsRetry] = useState(0); const [regDocMarket, setRegDocMarket] = useState("ALL"); const [regDocStatus, setRegDocStatus] = useState("ALL"); const [regDocSearch, setRegDocSearch] = useState("");
@@ -179,7 +185,7 @@
 
       const [selectedMarkets, setSelectedMarkets] = useState(() => {
         const marketAlias = (initialParams.get("market") || "").toUpperCase();
-        const aliasMap = { EU: "EU", JAPAN: "JP", JP: "JP", US: "US", USA: "US", VN: "VN", KR: "KR", CN: "CN", CODEX: "CODEX", ALL: "ALL" };
+        const aliasMap = { EU: "EU", JAPAN: "JP", JP: "JP", US: "US", USA: "US", VN: "VN", KR: "KR", CN: "CN", CODEX: "CODEX", AUS: "AUS", AUSTRALIA: "AUS", ALL: "ALL" };
         const raw = initialParams.get("markets") || (aliasMap[marketAlias] === "ALL" ? "" : aliasMap[marketAlias]);
         if (raw) {
           const parsed = raw.split(",").map((s) => s.trim().toUpperCase()).filter((c) => MARKET_ORDER.includes(c));
@@ -662,7 +668,8 @@
           const res = await fetch(`${API_BASE}/admin/bulletins${editingBulletinId ? `/${editingBulletinId}` : ""}`, {
             method: editingBulletinId ? "PUT" : "POST",
             headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ ...bulletinForm, effective_date: bulletinForm.effective_date || null }),
+            body: JSON.stringify({ ...bulletinForm, effective_date: bulletinForm.effective_date || null,
+              comparison_rows: comparisonPaste.trim() ? comparisonPaste.trim().split(/\r?\n/).map((line) => line.split("\t")) : (bulletinForm.comparison_rows || []) }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Không lưu được bản tin.");
@@ -673,6 +680,58 @@
         } catch (err) {
           setAdminError(err.message || "Không lưu được bản tin.");
         }
+      };
+
+      const runAdminExcelImport = async (dryRun) => {
+        if (!adminImportFile) { setAdminError("Hãy chọn file Excel .xlsx trước."); return; }
+        const form = new FormData(); form.append("file", adminImportFile);
+        try {
+          const res = await fetch(`${API_BASE}/admin/import-mrl/${dryRun ? "preview" : "confirm"}`, {
+            method: "POST", headers: { Authorization: `Bearer ${adminToken}` }, body: form,
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Không xử lý được workbook.");
+          setAdminImportResult(data);
+          setAdminNotice(dryRun ? "Xem trước dry-run hoàn tất; Neon chưa thay đổi." : "Đã xác nhận nạp dữ liệu Excel.");
+        } catch (err) { setAdminError(err.message || "Không xử lý được workbook."); }
+      };
+
+      const saveAdminMrl = async (event) => {
+        event.preventDefault(); setAdminError("");
+        try {
+          const res = await fetch(`${API_BASE}/admin/mrl-records`, {
+            method: "POST", headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ ...adminMrlForm, mrl_value: Number(adminMrlForm.mrl_value), valid_from: adminMrlForm.valid_from || null }),
+          });
+          const data = await res.json(); if (!res.ok) throw new Error(data.detail || "Không lưu được MRL.");
+          setAdminNotice("Đã cập nhật MRL trong cơ sở dữ liệu.");
+        } catch (err) { setAdminError(err.message || "Không lưu được MRL."); }
+      };
+
+      const loadBulletinTableFile = async (file) => {
+        if (!file) return;
+        try {
+          if (/\.csv$/i.test(file.name)) {
+            const xlsx = await ensureXlsxLoaded();
+            const workbook = xlsx.read(await file.text(), { type: "string" });
+            setComparisonPaste(xlsx.utils.sheet_to_csv(workbook.Sheets[workbook.SheetNames[0]], { FS: "\t" }));
+            return;
+          }
+          const xlsx = await ensureXlsxLoaded();
+          const workbook = xlsx.read(await file.arrayBuffer(), { type: "array" });
+          const sheet = workbook.Sheets[workbook.SheetNames[0]];
+          setComparisonPaste(xlsx.utils.sheet_to_csv(sheet, { FS: "\t" }));
+        } catch (err) { setAdminError(err.message || "Không đọc được bảng so sánh."); }
+      };
+
+      const printBulletin = (item) => {
+        const safe = (value) => String(value || "").replace(/[&<>\"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[ch]));
+        const rows = Array.isArray(item.comparison_rows) ? item.comparison_rows : [];
+        const table = rows.length ? `<table><tbody>${rows.map((row, i) => `<tr>${row.map((cell) => i === 0 ? `<th>${safe(cell)}</th>` : `<td>${safe(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>` : "";
+        const image = item.image_data_url && item.image_data_url.startsWith("data:image/") ? `<img src="${item.image_data_url}" />` : "";
+        const win = window.open("", "_blank"); if (!win) return;
+        win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${safe(item.title)}</title><style>@page{size:A4;margin:18mm}body{font:11pt Arial;color:#173b31}h1{font-size:22pt}table{border-collapse:collapse;width:100%;margin:16px 0}td,th{border:1px solid #9aa;padding:8px;text-align:left}img{max-width:100%;max-height:150mm}pre{white-space:pre-wrap;font:11pt Arial}@media print{button{display:none}}</style></head><body><small>${safe(item.period)} · ${safe(item.market)}</small><h1>${safe(item.title)}</h1><pre>${safe(item.content_text || item.summary)}</pre>${table}${image}<p>Nguồn: ${safe(item.source_url)}</p><button onclick="window.print()">Tải về PDF / In</button><script>window.onload=()=>window.print()<\/script></body></html>`);
+        win.document.close();
       };
 
       const removeAdminBulletin = async (bulletinId) => {
@@ -723,6 +782,7 @@
         const formatCellCsv = (cell, marketCode, meta) => {
           if (marketCode === "VN" && meta?.is_banned_in_vn) return "CẤM";
           if (!cell) return "";
+          if (cell.current_mrl_text) return cell.current_mrl_text;
           if (cell.market_status === "allowed" && cell.current_mrl === null) return "Chưa XĐ";
           if (cell.market_status === "banned") return "CẤM";
           if (cell.is_default_mrl) return "Mặc định";
@@ -792,6 +852,7 @@
         const formatCellExcel = (cell, marketCode, meta) => {
           if (marketCode === "VN" && meta?.is_banned_in_vn) return "Cấm";
           if (!cell) return "";
+          if (cell.current_mrl_text) return cell.current_mrl_text;
           if (cell.market_status === "allowed" && cell.current_mrl === null) return "Chưa XĐ";
           if (cell.market_status === "banned") return "Cấm";
           if (cell.is_default_mrl) return "Mặc định";
@@ -919,7 +980,7 @@
         }
 
         const hasPrevious = c.previous_mrl !== null && c.previous_mrl !== c.current_mrl;
-        const hasUpcoming = c.upcoming_mrl !== null && c.upcoming_mrl !== c.current_mrl;
+        const hasUpcoming = (c.upcoming_mrl !== null || c.upcoming_mrl_text) && c.upcoming_mrl !== c.current_mrl;
 
         return (
           <td key={colLabel} className="py-2 px-2.5 align-top">
@@ -931,10 +992,10 @@
               <div>
                 {hasPrevious && <div className="text-[10px] text-slate-400 line-through">Cũ: {c.previous_mrl}{c.previous_is_lod ? "*" : ""} {c.unit}</div>}
                 <div className="flex items-baseline gap-1">
-                  <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">{c.current_mrl}{c.is_lod ? "*" : ""}</span>
+                  <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">{c.current_mrl_text || c.current_mrl}{c.is_lod ? "*" : ""}</span>
                   <span className="text-[10px] text-slate-500">{c.unit}</span>
                 </div>
-                {hasUpcoming && <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">Sắp tới: {c.upcoming_mrl}{c.upcoming_is_lod ? "*" : ""}{c.upcoming_effective_date ? ` · Từ ${new Date(`${c.upcoming_effective_date}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{c.upcoming_doc_number ? ` · ${c.upcoming_doc_number}` : ""}</div>}
+                {hasUpcoming && <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">Sắp tới: {c.upcoming_mrl_text || c.upcoming_mrl}{c.upcoming_is_lod ? "*" : ""}{c.upcoming_effective_date ? ` · Từ ${new Date(`${c.upcoming_effective_date}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{c.upcoming_doc_number ? ` · ${c.upcoming_doc_number}` : ""}</div>}
               </div>
             </button>
           </td>
@@ -998,7 +1059,7 @@
                   </div>
                 </div>
               </div>
-              <div className="border-t border-white/10 bg-white/[.03] px-6 py-3 text-center text-xs font-medium text-slate-400 sm:px-10">Việt Nam <span className="px-2 text-emerald-400">·</span> EU <span className="px-2 text-emerald-400">·</span> Hoa Kỳ <span className="px-2 text-emerald-400">·</span> Nhật Bản <span className="px-2 text-emerald-400">·</span> Hàn Quốc <span className="px-2 text-emerald-400">·</span> Trung Quốc <span className="px-2 text-emerald-400">·</span> Codex</div>
+              <div className="border-t border-white/10 bg-white/[.03] px-6 py-3 text-center text-xs font-medium text-slate-400 sm:px-10">Việt Nam <span className="px-2 text-emerald-400">·</span> EU <span className="px-2 text-emerald-400">·</span> Hoa Kỳ <span className="px-2 text-emerald-400">·</span> Nhật Bản <span className="px-2 text-emerald-400">·</span> Hàn Quốc <span className="px-2 text-emerald-400">·</span> Trung Quốc <span className="px-2 text-emerald-400">·</span> Codex <span className="px-2 text-emerald-400">·</span> Úc (APVMA–FSANZ)</div>
             </section>}
             {page === "admin" && <section className="mx-auto max-w-5xl space-y-5">
               {!adminToken ? <form onSubmit={submitAdminLogin} className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -1011,6 +1072,8 @@
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-emerald-950 p-5 text-white"><div><h2 className="text-2xl font-bold">Quản trị bản tin MRL</h2><p className="mt-1 text-sm text-emerald-100">Tạo bản tin theo tháng, lưu nháp hoặc xuất bản.</p></div><button type="button" onClick={logoutAdmin} className="rounded-lg border border-white/40 px-4 py-2 text-sm font-bold hover:bg-white/10">Đăng xuất</button></div>
                 {adminError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{adminError}</div>}
                 {adminNotice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{adminNotice}</div>}
+                <nav aria-label="Menu quản trị" className="flex flex-wrap gap-2 rounded-xl bg-white p-2 shadow-sm">{[["post", "Đăng tin"], ["mrl", "Cập nhật dư lượng"], ["import", "Cập nhật dữ liệu"]].map(([key, label]) => <button key={key} type="button" onClick={() => setAdminPanel(key)} className={`rounded-lg px-4 py-2 text-sm font-bold ${adminPanel === key ? "bg-emerald-800 text-white" : "border border-slate-200 text-slate-700"}`}>{label}</button>)}</nav>
+                {adminPanel === "post" && <>
                 <form onSubmit={saveAdminBulletin} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2">
                   <h3 className="text-lg font-bold text-slate-900 sm:col-span-2">{editingBulletinId ? "Sửa bản tin" : "Thêm bản tin"}</h3>
                   <label className="text-xs font-semibold text-slate-600">Tháng/Năm<input type="month" required value={bulletinForm.period} onChange={(e) => setBulletinForm({ ...bulletinForm, period: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
@@ -1021,14 +1084,38 @@
                   <label className="text-xs font-semibold text-slate-600">Ngày hiệu lực<input type="date" value={bulletinForm.effective_date} onChange={(e) => setBulletinForm({ ...bulletinForm, effective_date: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
                   <label className="text-xs font-semibold text-slate-600">Nông sản ảnh hưởng<input value={bulletinForm.affected_commodities} onChange={(e) => setBulletinForm({ ...bulletinForm, affected_commodities: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
                   <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Tóm tắt<textarea rows="3" value={bulletinForm.summary} onChange={(e) => setBulletinForm({ ...bulletinForm, summary: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Nội dung bài viết (văn bản dán trực tiếp)<textarea rows="8" value={bulletinForm.content_text || ""} onChange={(e) => setBulletinForm({ ...bulletinForm, content_text: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Nhập hoặc dán nội dung bài viết..." /></label>
+                  <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Bảng so sánh Trước/Sau thay đổi (dán bảng Excel/Word dạng tab, đơn vị ppm)<textarea rows="4" value={comparisonPaste} onChange={(e) => setComparisonPaste(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" placeholder="Hoạt chất\tTrước (ppm)\tSau (ppm)" /></label>
+                  <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Hoặc tải bảng .xlsx / .csv<input type="file" accept=".xlsx,.csv,text/csv" onChange={(e) => loadBulletinTableFile(e.target.files?.[0])} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Ảnh minh họa<input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => setBulletinForm({ ...bulletinForm, image_data_url: String(reader.result || "") }); reader.readAsDataURL(file); }} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+                  {bulletinForm.image_data_url && <img src={bulletinForm.image_data_url} alt="Ảnh bản tin" className="max-h-40 rounded-lg sm:col-span-2" />}
                   <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Nguồn URL<input type="url" value={bulletinForm.source_url} onChange={(e) => setBulletinForm({ ...bulletinForm, source_url: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
                   <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 sm:col-span-2"><input type="checkbox" checked={bulletinForm.is_published} onChange={(e) => setBulletinForm({ ...bulletinForm, is_published: e.target.checked })} />Xuất bản ngay</label>
                   <div className="flex gap-2 sm:col-span-2"><button className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white">{editingBulletinId ? "Lưu thay đổi" : "Thêm bản tin"}</button>{editingBulletinId && <button type="button" onClick={() => { setEditingBulletinId(null); setBulletinForm({ period: new Date().toISOString().slice(0, 7), market: "ALL", title: "", doc_number: "", status: "active", effective_date: "", affected_commodities: "", summary: "", source_url: "", is_published: false }); }} className="rounded-lg border border-slate-300 px-4 py-2 font-bold">Hủy sửa</button>}</div>
                 </form>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <label className="text-xs font-semibold text-slate-600">Lọc Tháng/Năm<select value={adminPeriod} onChange={(e) => setAdminPeriod(e.target.value)} className="ml-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="all">Tất cả tháng</option>{adminPeriods.map((period) => <option key={period} value={period}>{period}</option>)}</select></label>
-                  {adminLoading ? <p className="mt-4 text-sm text-slate-500">Đang tải bản tin...</p> : adminBulletins.length === 0 ? <p className="mt-4 text-sm text-slate-500">Chưa có bản tin trong bộ lọc này.</p> : <div className="mt-4 space-y-3">{adminBulletins.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold text-emerald-800">{item.period} · {item.market} · {item.is_published ? "Đã xuất bản" : "Bản nháp"}</p><h4 className="mt-1 font-bold text-slate-900">{item.doc_number ? `${item.doc_number} · ` : ""}{item.title}</h4><p className="mt-1 text-xs text-slate-500">{item.status === "upcoming" ? "Sắp áp dụng" : "Đang hiệu lực"}{item.effective_date ? ` · ${item.effective_date}` : ""}</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setEditingBulletinId(item.id); setBulletinForm({ ...item, effective_date: item.effective_date || "" }); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold">Sửa</button><button type="button" onClick={() => toggleBulletinPublication(item)} className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-bold text-emerald-800">{item.is_published ? "Ẩn" : "Xuất bản"}</button><button type="button" onClick={() => removeAdminBulletin(item.id)} className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold text-rose-700">Xóa</button></div></div></article>)}</div>}
+                  {adminLoading ? <p className="mt-4 text-sm text-slate-500">Đang tải bản tin...</p> : adminBulletins.length === 0 ? <p className="mt-4 text-sm text-slate-500">Chưa có bản tin trong bộ lọc này.</p> : <div className="mt-4 space-y-3">{adminBulletins.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold text-emerald-800">{item.period} · {item.market} · {item.is_published ? "Đã xuất bản" : "Bản nháp"}</p><h4 className="mt-1 font-bold text-slate-900">{item.doc_number ? `${item.doc_number} · ` : ""}{item.title}</h4><p className="mt-1 text-xs text-slate-500">{item.status === "upcoming" ? "Sắp áp dụng" : "Đang hiệu lực"}{item.effective_date ? ` · ${item.effective_date}` : ""}</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setEditingBulletinId(item.id); setBulletinForm({ ...item, effective_date: item.effective_date || "" }); setComparisonPaste((item.comparison_rows || []).map((row) => row.join("\t")).join("\n")); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold">Sửa</button><button type="button" onClick={() => toggleBulletinPublication(item)} className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-bold text-emerald-800">{item.is_published ? "Ẩn" : "Xuất bản"}</button><button type="button" onClick={() => removeAdminBulletin(item.id)} className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold text-rose-700">Xóa</button></div></div></article>)}</div>}
                 </div>
+                </>}
+                {adminPanel === "mrl" && <form onSubmit={saveAdminMrl} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2">
+                  <h3 className="text-lg font-bold sm:col-span-2">Cập nhật dư lượng trực tiếp</h3>
+                  <label className="text-xs font-semibold text-slate-600">Nông sản<select required value={adminMrlForm.commodity_id} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, commodity_id: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">Chọn nông sản</option>{commodities.map((item) => <option key={item.commodity_id} value={item.commodity_id}>{getCommodityVi(item)} ({item.name_en})</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-600">Hoạt chất<select required value={adminMrlForm.ingredient_id} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, ingredient_id: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">Chọn hoạt chất</option>{allIngredients.map((item) => <option key={item.ingredient_id} value={item.ingredient_id}>{item.standard_name_en}</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-600">Thị trường<select value={adminMrlForm.market_code} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, market_code: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{AVAILABLE_MARKETS.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-600">MRL (mg/kg)<input required type="number" min="0" step="any" value={adminMrlForm.mrl_value} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, mrl_value: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <label className="text-xs font-semibold text-slate-600">Ngày hiệu lực<input type="date" value={adminMrlForm.valid_from} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, valid_from: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+                  <label className="text-xs font-semibold text-slate-600">Trạng thái<select value={adminMrlForm.status} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, status: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="active">Đang hiệu lực</option><option value="upcoming">Sắp áp dụng</option></select></label>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={adminMrlForm.is_lod} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, is_lod: e.target.checked })} />MRL có dấu *</label>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={adminMrlForm.is_default_mrl} onChange={(e) => setAdminMrlForm({ ...adminMrlForm, is_default_mrl: e.target.checked })} />Mức mặc định</label>
+                  <button className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white sm:col-span-2">Lưu MRL</button>
+                </form>}
+                {adminPanel === "import" && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h3 className="text-lg font-bold">Cập nhật dữ liệu Excel</h3><p className="text-sm text-slate-600">Chọn workbook chuẩn hóa; Xem trước chạy transaction rồi rollback. Hãy kiểm tra số liệu trước khi xác nhận nạp.</p>
+                  <input type="file" accept=".xlsx" onChange={(e) => { setAdminImportFile(e.target.files?.[0] || null); setAdminImportResult(null); }} className="block w-full rounded-lg border border-slate-300 p-2 text-sm" />
+                  <div className="flex flex-wrap gap-2"><button type="button" onClick={() => runAdminExcelImport(true)} className="rounded-lg border border-emerald-700 px-4 py-2 font-bold text-emerald-800">Xem trước (dry-run)</button><button type="button" onClick={() => window.confirm("Xác nhận ghi dữ liệu workbook vào Neon?") && runAdminExcelImport(false)} className="rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white">Xác nhận nạp</button></div>
+                  {adminImportResult && <pre className="max-h-80 overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-emerald-100">{JSON.stringify(adminImportResult, null, 2)}</pre>}
+                </section>}
               </>}
             </section>}
             {page === "documents" && <section className="mx-auto max-w-5xl space-y-5"><div className="rounded-xl bg-emerald-950 px-5 py-3 text-sm font-semibold text-white">Trang chủ / Văn bản quy định</div><div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><div className="mx-auto mb-4 h-1 w-32 rounded bg-amber-500" /><h2 className="text-center text-2xl font-bold text-slate-900">Văn bản quy định pháp lý MRL</h2><p className="mt-2 text-center text-sm text-slate-600">Tra cứu các văn bản quy định, thông tư và cập nhật giới hạn dư lượng tối đa (MRL) từ các thị trường xuất khẩu.</p><div className="mt-5 grid gap-3 sm:grid-cols-3"><label className="text-left text-xs font-semibold text-slate-600">Tìm kiếm<input type="text" value={regDocSearch} onChange={(e) => setRegDocSearch(e.target.value)} placeholder="Số hiệu, tiêu đề, nội dung..." className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:border-emerald-700 focus:outline-none" /></label><label className="text-left text-xs font-semibold text-slate-600">Thị trường<select value={regDocMarket} onChange={(e) => setRegDocMarket(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900"><option value="ALL">Tất cả thị trường</option>{AVAILABLE_MARKETS.map((m) => <option key={m.code} value={m.code}>{m.label}</option>)}</select></label><label className="text-left text-xs font-semibold text-slate-600">Trạng thái<select value={regDocStatus} onChange={(e) => setRegDocStatus(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900"><option value="ALL">Tất cả trạng thái</option><option value="active">Đang hiệu lực</option><option value="upcoming">Sắp áp dụng</option></select></label></div>{!regDocsLoading && !regDocsError && <p className="mt-3 text-right text-xs font-semibold text-slate-500">Hiển thị {filteredRegDocs.length} văn bản</p>}</div>{regDocsLoading ? <div className="rounded-xl bg-white p-10 text-center text-slate-500">Đang tải danh sách văn bản quy định...</div> : regDocsError ? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-800">{regDocsError}<button type="button" onClick={() => setRegDocsRetry((n) => n + 1)} className="ml-3 font-bold underline">Thử lại</button></div> : filteredRegDocs.length === 0 ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-600">Không tìm thấy văn bản quy định phù hợp với bộ lọc hiện tại.</div> : <div className="grid gap-3">{filteredRegDocs.map((doc) => <article key={doc.document_id || `${doc.market_code}-${doc.document_number}-${doc.title}`} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="border-l-4 border-amber-500 pl-3"><div className="flex flex-wrap items-center gap-2"><span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">{(MARKET_MAP[doc.market_code] && MARKET_MAP[doc.market_code].label) || doc.market_code}</span><h4 className="font-bold text-slate-900">{doc.document_number ? `${doc.document_number} · ` : ""}{doc.title}</h4><span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${doc.status === "upcoming" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>{doc.status === "upcoming" ? "Sắp áp dụng" : "Đang hiệu lực"}</span></div><p className="mt-1 text-xs text-slate-500">Ngày ban hành: {doc.published_date || "Chưa xác định"} · Ngày hiệu lực: {doc.effective_date || "Chưa xác định"}</p></div>{doc.ai_summary_vi && <p className="mt-3 text-sm leading-6 text-slate-700">{doc.ai_summary_vi}</p>}{doc.source_url && <a className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-emerald-800 underline hover:text-emerald-950" href={doc.source_url} target="_blank" rel="noopener noreferrer">Xem văn bản gốc <IconExternal className="w-3.5 h-3.5" /></a>}</article>)}</div>}</section>} {page === "news" && <section className="mx-auto max-w-5xl space-y-5">
@@ -1045,7 +1132,7 @@
               {newsLoading ? <div className="rounded-xl bg-white p-10 text-center text-slate-500">Đang tải bản tin pháp lý...</div> : newsError ? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-800">{newsError}<button onClick={() => setNewsRetry((n) => n + 1)} className="ml-3 font-bold underline">Thử lại</button></div> : filteredNewsItems.length === 0 ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-600">Chưa có bản tin cho bộ lọc tháng/thị trường này.</div> : [...(newsMarket === "ALL" ? [{ code: "ALL", label: "Tất cả thị trường" }] : []), ...AVAILABLE_MARKETS.filter((m) => newsMarket === "ALL" || m.code === newsMarket)].map((market) => {
                 const docs = filteredNewsItems.filter((d) => d.market === market.code);
                 if (!docs.length) return null;
-                return <section key={market.code}><h3 className="mb-2 text-lg font-bold italic text-emerald-900">{market.label}</h3><div className="grid gap-3">{docs.map((doc) => <article key={doc.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="border-l-4 border-amber-500 pl-3"><div className="flex flex-wrap items-center gap-2"><h4 className="font-bold text-slate-900">{doc.doc_number ? `${doc.doc_number} · ` : ""}{doc.title}</h4><span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${doc.status === "upcoming" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>{doc.status === "upcoming" ? "Sắp áp dụng" : "Đang hiệu lực"}</span></div><p className="mt-1 text-xs text-slate-500">Kỳ bản tin: {doc.period} · Ngày hiệu lực: {doc.effective_date || "Chưa xác định"}</p></div>{doc.affected_commodities && <p className="mt-2 text-xs font-semibold text-slate-600">Nông sản: {doc.affected_commodities}</p>}<p className="mt-3 text-sm text-slate-700">{doc.summary || doc.title || "Thông tin bản tin MRL."}</p>{doc.source_url && <a className="mt-3 inline-flex text-sm font-semibold text-emerald-800 underline" href={doc.source_url} target="_blank" rel="noopener noreferrer">Xem nguồn gốc</a>}</article>)}</div></section>;
+                return <section key={market.code}><h3 className="mb-2 text-lg font-bold italic text-emerald-900">{market.label}</h3><div className="grid gap-3">{docs.map((doc) => <article key={doc.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="border-l-4 border-amber-500 pl-3"><div className="flex flex-wrap items-center gap-2"><h4 className="font-bold text-slate-900">{doc.doc_number ? `${doc.doc_number} · ` : ""}{doc.title}</h4><span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${doc.status === "upcoming" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>{doc.status === "upcoming" ? "Sắp áp dụng" : "Đang hiệu lực"}</span></div><p className="mt-1 text-xs text-slate-500">Kỳ bản tin: {doc.period} · Ngày hiệu lực: {doc.effective_date || "Chưa xác định"}</p></div>{doc.affected_commodities && <p className="mt-2 text-xs font-semibold text-slate-600">Nông sản: {doc.affected_commodities}</p>}<p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{doc.content_text || doc.summary || doc.title || "Thông tin bản tin MRL."}</p>{Array.isArray(doc.comparison_rows) && doc.comparison_rows.length > 0 && <div className="mt-4 overflow-x-auto"><table className="min-w-full border-collapse text-sm"><tbody>{doc.comparison_rows.map((row, index) => <tr key={index}>{row.map((cell, col) => index === 0 ? <th key={col} className="border border-slate-300 bg-emerald-50 px-3 py-2 text-left">{cell}</th> : <td key={col} className="border border-slate-300 px-3 py-2">{cell}</td>)}</tr>)}</tbody></table></div>}{doc.image_data_url && doc.image_data_url.startsWith("data:image/") && <img src={doc.image_data_url} alt="Ảnh minh họa bản tin" className="mt-4 max-h-[32rem] rounded-xl object-contain" />}{doc.source_url && <a className="mt-3 inline-flex text-sm font-semibold text-emerald-800 underline" href={doc.source_url} target="_blank" rel="noopener noreferrer">Xem nguồn gốc</a>}<div><button type="button" onClick={() => printBulletin(doc)} className="mt-4 rounded-lg bg-emerald-800 px-3 py-2 text-sm font-bold text-white">Tải về PDF</button></div></article>)}</div></section>;
               })}
             </section>}
             {page === "guides" && <section className="mx-auto max-w-4xl space-y-4"><div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-2xl font-bold text-emerald-950">Thông tin hướng dẫn</h2><p className="mt-2 text-sm text-slate-600">Cách đọc kết quả MRL và các mốc pháp lý trên AgriMRL.</p></div>{[["Dấu * và LOD", "Dấu * đi kèm ngưỡng phát hiện/định lượng dưới giới hạn báo cáo; giá trị số nhỏ như 0.001, 0.002 hoặc 0.005 được giữ nguyên theo nguồn."], ["Mức mặc định 0.01*", "Nhãn Mặc định chỉ dùng khi bản ghi được đánh dấu is_default_mrl. MRL riêng của sản phẩm được hiển thị bằng giá trị riêng."], ["Kế thừa nhóm cha EU", "Một sản phẩm có thể kế thừa MRL từ nhóm Annex I gần nhất khi sản phẩm đó không có MRL riêng."], ["Miễn trừ tham khảo", "Dữ liệu hỗ trợ tra cứu; trước khi xuất hàng hãy kiểm tra văn bản chính thức và điều kiện áp dụng cho sản phẩm, thị trường, ngày hiệu lực."]].map(([title, body]) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><h3 className="font-bold text-slate-900">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-700">{body}</p></article>)}</section>}
@@ -2071,7 +2158,7 @@
                     ) : (
                       <div className="flex items-baseline gap-2 mt-1 flex-wrap">
                         <span className="text-2xl font-extrabold text-emerald-700 tabular-nums">
-                          {activeCell.current_mrl}{activeCell.is_lod ? "*" : ""}
+                          {activeCell.current_mrl_text || activeCell.current_mrl}{activeCell.is_lod ? "*" : ""}
                         </span>
                         <span className="text-sm font-normal text-slate-600">mg/kg</span>
                         {activeCell.is_lod && (

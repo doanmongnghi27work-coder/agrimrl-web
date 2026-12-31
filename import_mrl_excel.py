@@ -32,12 +32,16 @@ MARKET_ALIASES = {
     "AUSTRALIA": "AUS",
 }
 EMPTY_VALUES = {"", "-", "--", "N/A", "NA", "CH\u01afA X\u0110", "CHUA XD", "KPH"}
+QUALITATIVE_VALUES = {
+    "NOT DETECTED": "Not Detected",
+    "NO MORE THAN PHYSIOLOGICAL LEVEL CONTAINED NATURALLY": "No more than physiological level contained naturally",
+}
 INGREDIENT_HEADER = "T\u00caN CH\u1ec8 TI\u00caU"
 CAS_RE = re.compile(r"\b\d{2,7}-\d{2}-\d\b")
 
 
 def parse_mrl(value):
-    """Return (Decimal value, is_lod, is_default) or None when not numeric."""
+    """Return a numeric MRL tuple, a qualitative tuple, or None for empty cells."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -47,13 +51,16 @@ def parse_mrl(value):
             number = Decimal(str(value))
         except InvalidOperation:
             return None
-        return (number, False, False) if number.is_finite() else None
+        return (number, False, False, None) if number.is_finite() else None
 
     text = re.sub(r"\s+", " ", str(value)).strip()
     if text.upper() in EMPTY_VALUES:
         return None
+    qualitative = QUALITATIVE_VALUES.get(text.upper())
+    if qualitative:
+        return Decimal("0"), False, False, qualitative
     if text.casefold() == "m\u1eb7c \u0111\u1ecbnh" or text.casefold() == "mac dinh":
-        return Decimal("0.01"), True, True
+        return Decimal("0.01"), True, True, None
 
     # LOD/LOQ are flags when paired with a quantity. A bare label has no
     # numeric value and is skipped instead of inventing one.
@@ -71,7 +78,7 @@ def parse_mrl(value):
         return None
     if not number.is_finite() or number < 0:
         return None
-    return number, lod, False
+    return number, lod, False, None
 
 
 def sheet_market_columns(headers):
@@ -262,36 +269,32 @@ def bulk_update(cur, table, schema, updates):
 def workbook_rows(path):
     workbook = openpyxl.load_workbook(path, data_only=True, read_only=False)
     for sheet in workbook.worksheets:
+        sheet_name = sheet.title.strip()
         header_row, headers = find_header(sheet)
         name_column = next((i for i, value in enumerate(headers) if isinstance(value, str)
                             and value.strip().upper() == INGREDIENT_HEADER), None)
         if name_column is None:
-            raise ValueError("Missing ingredient-name header in " + sheet.title)
+            raise ValueError("Missing ingredient-name header in " + sheet_name)
         market_columns = sheet_market_columns(headers)
         if not market_columns:
-            raise ValueError("No recognized market headers in " + sheet.title)
-        print("SHEET " + sheet.title + " HEADER_ROW " + str(header_row) + " MAP " +
+            raise ValueError("No recognized market headers in " + sheet_name)
+        print("SHEET " + sheet_name + " HEADER_ROW " + str(header_row) + " MAP " +
               json.dumps({str(headers[i]): market for i, market in market_columns.items()}, ensure_ascii=True), flush=True)
         for row_number in range(header_row + 1, sheet.max_row + 1):
             row = [sheet.cell(row_number, col).value for col in range(1, sheet.max_column + 1)]
             name = row[name_column] if name_column < len(row) else None
             if not isinstance(name, str) or not name.strip():
                 continue
-            yield sheet.title, header_row, row_number, re.sub(r"\s+", " ", name).strip(), row, market_columns
+            yield sheet_name, header_row, row_number, re.sub(r"\s+", " ", name).strip(), row, market_columns
 
 
 def workbook_row_slugs(excel_rows):
-    """Give repeated names stable per-row slugs so DB uniqueness cannot collapse them."""
-    occurrences = Counter()
+    """Use one stable ingredient slug per normalized name in a sheet."""
     result = {}
     for sheet_name, _, row_number, ingredient, _, _ in excel_rows:
         crop = sheet_name.strip()
         base_slug = make_slug(ingredient)
-        key = (crop, base_slug)
-        occurrence = occurrences[key]
-        occurrences[key] += 1
-        result[(crop, row_number)] = (base_slug if occurrence == 0 else
-                                      base_slug + "-excel-row-" + str(row_number))
+        result[(crop, row_number)] = base_slug
     return result
 
 
@@ -317,6 +320,7 @@ def workbook_counts(path):
     sheet_names = []
     mango_us = {}
     total_rows = 0
+    unique_cells = {}
     for sheet_name, _, _, name, row, market_columns in workbook_rows(path):
         total_rows += 1
         clean_sheet_name = sheet_name.strip()
@@ -328,9 +332,15 @@ def workbook_counts(path):
             parsed = parse_mrl(row[index])
             if parsed is None:
                 continue
-            counts[(clean_sheet_name, market)] += 1
+            key = (clean_sheet_name, market, make_slug(name))
+            previous = unique_cells.get(key)
+            if previous is None or (parsed[3] is None and previous[1][3] is not None) or (
+                    parsed[3] is None and previous[1][3] is None and parsed[0] < previous[1][0]):
+                unique_cells[key] = (name, parsed)
             if clean_sheet_name == "MANGO" and market == "US":
                 mango_us[expected_name_key(name)] = (name, parsed[0], parsed[1], parsed[2])
+    for sheet_name, market, _ in unique_cells:
+        counts[(sheet_name, market)] += 1
     return counts, sheet_names, mango_us, total_rows
 
 
@@ -346,12 +356,19 @@ def check_mango_us_samples(samples):
 
 
 def expected_verification_records(path):
-    records = defaultdict(list)
+    records_by_key = {}
     for sheet, _, _, name, row, columns in workbook_rows(path):
         for index, market in columns.items():
             parsed = parse_mrl(row[index] if index < len(row) else None)
             if parsed is not None:
-                records[(sheet.strip(), market)].append((name, *parsed))
+                key = (sheet.strip(), market, make_slug(name))
+                previous = records_by_key.get(key)
+                if previous is None or (parsed[3] is None and previous[1][3] is not None) or (
+                        parsed[3] is None and previous[1][3] is None and parsed[0] < previous[1][0]):
+                    records_by_key[key] = (name, parsed)
+    records = defaultdict(list)
+    for (sheet, market, _), (name, parsed) in records_by_key.items():
+        records[(sheet, market)].append((name, *parsed))
     return records
 
 
@@ -360,10 +377,12 @@ def compare_verification_records(expected, actual):
     def grouped(rows):
         result = defaultdict(Counter)
         names = {}
-        for name, value, is_lod, is_default in rows:
+        for item in rows:
+            name, value, is_lod, is_default = item[:4]
+            value_text = item[4] if len(item) > 4 else None
             key = expected_name_key(name)
             names.setdefault(key, name)
-            result[key][(Decimal(str(value)), bool(is_lod), bool(is_default))] += 1
+            result[key][(Decimal(str(value)), bool(is_lod), bool(is_default), value_text)] += 1
         return result, names
 
     expected_by_name, expected_labels = grouped(expected)
@@ -379,8 +398,7 @@ def compare_verification_records(expected, actual):
 
 
 def imported_excel_status(policy, duplicate=False):
-    # Repeated workbook rows use distinct ingredient slugs and can be valid
-    # independent records (for example, DRAGON FRUIT / JP Buprofezin).
+    # Duplicate source names have already been reduced to the strictest value.
     return policy["active"]
 
 
@@ -448,6 +466,7 @@ def import_workbook(path, dry_run=False):
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('agrimrl:mrl-excel-import'))")
+            cur.execute("ALTER TABLE mrl_records ADD COLUMN IF NOT EXISTS mrl_value_text TEXT")
             schema = introspect_schema(cur)
             if schema.errors:
                 raise ValueError("Schema errors: " + "; ".join(schema.errors))
@@ -511,18 +530,21 @@ def import_workbook(path, dry_run=False):
                     if not slug:
                         counts[(crop, market)]["skipped_empty_name"] += 1
                         continue
-                    key = (slug, commodity_id, market, row_number)
+                    key = (slug, commodity_id, market)
                     duplicate_key = (make_slug(ingredient), commodity_id, market)
                     is_duplicate = duplicate_key in seen_mrl_keys
                     seen_mrl_keys.add(duplicate_key)
                     record = {"slug": slug, "name": ingredient, "commodity_id": commodity_id,
                               "market": market, "parsed": parsed, "crop": crop, "row": row_number,
                               "duplicate": is_duplicate}
-                    pending[key] = record
+                    old_record = pending.get(key)
+                    if old_record is None or (parsed[3] is None and old_record["parsed"][3] is not None) or (
+                            parsed[3] is None and old_record["parsed"][3] is None and parsed[0] < old_record["parsed"][0]):
+                        pending[key] = record
             print("STEP excel_read sheets=" + str(len(sheet_names)) + " rows=" + str(total_rows) +
                   " valid_mrl_cells=" + str(sum(x["excel_count"] for x in counts.values())) +
                   " elapsed_seconds=" + format(time.perf_counter() - step_started, ".2f"), flush=True)
-            print("AUS handling=" + ("stored in Neon; frontend currently has no AUS market selector"
+            print("AUS handling=" + ("stored in Neon and available in frontend"
                                      if market_support.get("AUS") else
                                      "skipped because Neon schema does not accept AUS"), flush=True)
 
@@ -617,6 +639,31 @@ def import_workbook(path, dry_run=False):
                     doc_id_by_market[market] = found["document_id"]
             if len(doc_id_by_market) != len(docs_needed):
                 raise ValueError("Failed to resolve all batched regulatory document ids")
+            vn_reference_docs = (
+                ("28/2026/TT-BNNMT", "Thong tu 28/2026/TT-BNNMT"),
+                ("75/2025/TT-BNNMT", "Thong tu 75/2025/TT-BNNMT"),
+                ("50/2016/TT-BYT", "Thong tu 50/2016/TT-BYT"),
+            )
+            for number, title in vn_reference_docs:
+                if ("VN", number) in documents:
+                    continue
+                values = defaults.fill("regulatory_documents", {
+                    key: value for key, value in {
+                        "market_code": "VN", "document_number": number, "title": title,
+                        "published_date": today,
+                    }.items() if key in schema.columns["regulatory_documents"]
+                })
+                inserted = bulk_insert(cur, "regulatory_documents", [values], list(values),
+                                       ("document_id", "market_code", "document_number"),
+                                       "ON CONFLICT (market_code, document_number) DO NOTHING"
+                                       if schema.is_unique("regulatory_documents", ("market_code", "document_number")) else None)
+                if inserted:
+                    documents[("VN", number)] = inserted[0]
+                else:
+                    cur.execute("SELECT document_id FROM regulatory_documents WHERE market_code = %s AND document_number = %s LIMIT 1", ("VN", number))
+                    found = cur.fetchone()
+                    if found:
+                        documents[("VN", number)] = found
             print("STEP regulatory_documents_upsert new=" + str(len(inserted_docs)) +
                   " reused=" + str(len(docs_needed) - len(inserted_docs)) + " elapsed_seconds=" +
                   format(time.perf_counter() - step_started, ".2f"), flush=True)
@@ -632,12 +679,13 @@ def import_workbook(path, dry_run=False):
                 commodity_id = commodity_id_values[record["commodity_id"]]
                 market = record["market"]
                 doc_id = doc_id_by_market[market]
-                value, is_lod, is_default = record["parsed"]
+                value, is_lod, is_default, value_text = record["parsed"]
                 source_tag = "Workbook source: " + path.name + "; sheet: " + record["crop"] + "; row: " + str(record["row"])
                 values = {
                     "ingredient_id": ingredient_id, "commodity_id": commodity_id,
                     "established_by_doc_id": doc_id, "market_code": market,
                     "mrl_value": value, "is_lod": is_lod, "is_default_mrl": is_default,
+                    "mrl_value_text": value_text,
                     "status": imported_excel_status(policy, record["duplicate"]), "valid_from": today,
                     "market_residue_definition": None,
                     "footnotes": source_tag,
@@ -761,7 +809,7 @@ def print_verification_table(path, digest):
                 neon_counts[(row["commodity_id"], row["market_code"])] = row["n"]
             cur.execute("""
                 SELECT mr.commodity_id::text AS commodity_id, mr.market_code,
-                       ai.standard_name_en, mr.mrl_value, mr.is_lod, mr.is_default_mrl,
+                       ai.standard_name_en, mr.mrl_value, mr.is_lod, mr.is_default_mrl, mr.mrl_value_text,
                        rd.document_number
                 FROM mrl_records mr
                 JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
@@ -774,7 +822,7 @@ def print_verification_table(path, digest):
                 crop = next((name for name, cid in crop_ids.items() if cid == row["commodity_id"]), None)
                 if crop:
                     neon_records[(crop, row["market_code"])].append(
-                        (row["standard_name_en"], row["mrl_value"], row["is_lod"], row["is_default_mrl"]))
+                        (row["standard_name_en"], row["mrl_value"], row["is_lod"], row["is_default_mrl"], row.get("mrl_value_text")))
             cur.execute("""
                 SELECT ai.standard_name_en, mr.mrl_value, mr.is_default_mrl
                 FROM mrl_records mr
@@ -813,10 +861,10 @@ def print_verification_table(path, digest):
                     doc_number = (cell.get("document") or {}).get("number")
                     if market != "EU" and doc_number != prefix + "-" + market:
                         continue
-                    if cell.get("current_mrl") is not None:
+                    if cell.get("current_mrl") is not None or cell.get("current_mrl_text"):
                         selected.append((row.get("standard_name_en") or row.get("name_en") or row.get("slug"),
                                          cell.get("current_mrl"), cell.get("is_lod", False),
-                                         cell.get("is_default_mrl", False)))
+                                         cell.get("is_default_mrl", False), cell.get("current_mrl_text")))
                 render_counts[(crop, market)] = len(selected)
                 render_records[(crop, market)].extend(selected)
         except Exception as exc:
@@ -830,9 +878,9 @@ def print_verification_table(path, digest):
             excel_count = excel_counts[(crop, market)]
             neon_count = neon_counts[(crop_ids[crop], market)] if crop_ids[crop] else 0
             if market == "AUS" and not market_support.get("AUS"):
-                print(f"{crop} | AUS | {excel_count} | SKIPPED (schema) | N/A (UI no AUS)", flush=True)
+                print(f"{crop} | AUS | {excel_count} | SKIPPED (schema) | N/A", flush=True)
                 continue
-            render_count = "N/A (UI no AUS)" if market == "AUS" else render_counts.get((crop, market), 0)
+            render_count = render_counts.get((crop, market), 0)
             print(f"{crop} | {market} | {excel_count} | {neon_count} | {render_count}", flush=True)
             if market != "EU":
                 expected = excel_records[(crop, market)]

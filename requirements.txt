@@ -8,3 +8,4 @@ beautifulsoup4
 pypdf
 bcrypt
 PyJWT
+python-multipart

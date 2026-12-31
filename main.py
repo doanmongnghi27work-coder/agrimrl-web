@@ -5,18 +5,20 @@ import logging
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
 import threading
+import tempfile
 from typing import Optional
 import bcrypt
 import jwt
 import psycopg2
 from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, UploadFile, File
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from psycopg2.extras import Json
 from db_helper import (
     create_mrl_bulletin,
     delete_mrl_bulletin,
@@ -47,7 +49,7 @@ _db_pool: Optional[pool.ThreadedConnectionPool] = None
 _bulletin_schema_lock = threading.Lock()
 _bulletin_schema_ready = False
 _admin_bearer = HTTPBearer(auto_error=False)
-_BULLETIN_MARKETS = {"VN", "EU", "US", "KR", "JP", "CN", "CODEX", "ALL"}
+_BULLETIN_MARKETS = {"VN", "EU", "US", "KR", "JP", "CN", "CODEX", "AUS", "ALL"}
 
 
 class MrlBulletinInput(BaseModel):
@@ -59,6 +61,9 @@ class MrlBulletinInput(BaseModel):
     effective_date: Optional[date] = None
     affected_commodities: Optional[str] = None
     summary: Optional[str] = None
+    content_text: Optional[str] = None
+    comparison_rows: list = []
+    image_data_url: Optional[str] = None
     source_url: Optional[str] = None
     is_published: bool = False
 
@@ -66,6 +71,17 @@ class MrlBulletinInput(BaseModel):
 class AdminLoginInput(BaseModel):
     username: str
     password: str
+
+
+class AdminMrlInput(BaseModel):
+    commodity_id: str
+    ingredient_id: str
+    market_code: str
+    mrl_value: float
+    is_lod: bool = False
+    is_default_mrl: bool = False
+    valid_from: Optional[date] = None
+    status: str = "active"
 
 
 def _ensure_bulletin_schema(conn):
@@ -265,6 +281,7 @@ async def get_admin_bulletins(
 @app.post("/api/v1/admin/bulletins")
 async def post_admin_bulletin(payload: MrlBulletinInput, _admin: str = Depends(require_admin)):
     values = _validate_bulletin(payload.dict())
+    values["comparison_rows"] = Json(values.get("comparison_rows") or [])
     with db_session() as conn:
         _ensure_bulletin_schema(conn)
         return create_mrl_bulletin(conn, values)
@@ -277,6 +294,7 @@ async def put_admin_bulletin(
     _admin: str = Depends(require_admin),
 ):
     values = _validate_bulletin(payload.dict())
+    values["comparison_rows"] = Json(values.get("comparison_rows") or [])
     with db_session() as conn:
         _ensure_bulletin_schema(conn)
         row = update_mrl_bulletin(conn, bulletin_id, values)
@@ -293,6 +311,71 @@ async def delete_admin_bulletin(bulletin_id: int, _admin: str = Depends(require_
         if not row:
             raise HTTPException(status_code=404, detail="Bulletin not found")
         return {"deleted": row["id"]}
+
+
+@app.post("/api/v1/admin/mrl-records")
+async def save_admin_mrl(payload: AdminMrlInput, _admin: str = Depends(require_admin)):
+    market = payload.market_code.strip().upper()
+    status = payload.status.strip().lower()
+    if market not in _BULLETIN_MARKETS - {"ALL"} or status not in {"active", "upcoming"}:
+        raise HTTPException(status_code=422, detail="Unsupported market or status")
+    with db_session() as conn:
+        with conn.cursor() as cur:
+            cur.execute("ALTER TABLE mrl_records ADD COLUMN IF NOT EXISTS mrl_value_text TEXT")
+            cur.execute("""
+                SELECT 1 FROM mrl_records
+                WHERE ingredient_id::text = %s AND commodity_id::text = %s
+                  AND market_code = %s AND status::text = %s
+                LIMIT 1;
+            """, (payload.ingredient_id, payload.commodity_id, market, status))
+            exists = cur.fetchone()
+            if exists:
+                cur.execute("""
+                    UPDATE mrl_records SET mrl_value = %s, mrl_value_text = NULL, is_lod = %s, is_default_mrl = %s,
+                        valid_from = COALESCE(%s::date, valid_from)
+                    WHERE ingredient_id::text = %s AND commodity_id::text = %s
+                      AND market_code = %s AND status::text = %s;
+                """, (payload.mrl_value, payload.is_lod, payload.is_default_mrl, payload.valid_from,
+                      payload.ingredient_id, payload.commodity_id, market, status))
+            else:
+                cur.execute("""
+                    INSERT INTO mrl_records
+                        (ingredient_id, commodity_id, market_code, mrl_value, mrl_value_text, is_lod,
+                         is_default_mrl, status, valid_from)
+                    VALUES (%s::uuid, %s::uuid, %s, %s, NULL, %s, %s, %s, COALESCE(%s::date, CURRENT_DATE));
+                """, (payload.ingredient_id, payload.commodity_id, market, payload.mrl_value,
+                      payload.is_lod, payload.is_default_mrl, status, payload.valid_from))
+    return {"saved": True, "market_code": market, "status": status}
+
+
+async def _run_excel_import(file: UploadFile, dry_run: bool):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=415, detail="Upload an .xlsx workbook")
+    from import_mrl_excel import import_workbook
+    suffix_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as temp_file:
+            suffix_path = temp_file.name
+            temp_file.write(await file.read())
+        counts, digest = import_workbook(suffix_path, dry_run=dry_run)
+        summary = {f"{crop}/{market}": dict(values) for (crop, market), values in sorted(counts.items())}
+        return {"dry_run": dry_run, "digest": digest, "counts": summary}
+    except Exception as exc:
+        logger.exception("Admin Excel import failed")
+        raise HTTPException(status_code=400, detail="Excel import failed; check workbook and server log") from exc
+    finally:
+        if suffix_path and os.path.exists(suffix_path):
+            os.unlink(suffix_path)
+
+
+@app.post("/api/v1/admin/import-mrl/preview")
+async def preview_admin_mrl_import(file: UploadFile = File(...), _admin: str = Depends(require_admin)):
+    return await _run_excel_import(file, dry_run=True)
+
+
+@app.post("/api/v1/admin/import-mrl/confirm")
+async def confirm_admin_mrl_import(file: UploadFile = File(...), _admin: str = Depends(require_admin)):
+    return await _run_excel_import(file, dry_run=False)
 
 
 @app.get("/api/v1/stats")
@@ -324,6 +407,7 @@ async def get_market_sources(response: Response):
         "VN": {"name": "Việt Nam – 75/2025/TT-BNNMT + 28/2026/TT-BNNMT", "url": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-28-2026-tt-bnnmt-469953.htm"},
         "CN": {"name": "GB 2763-2026", "url": "https://www.aqsc.agri.cn/zlbz/bzgg/202602/P020260225608246362644.pdf"},
         "CODEX": {"name": "Codex Pesticide Database", "url": "https://www.fao.org/fao-who-codexalimentarius/codex-texts/dbs/pestres/en/"},
+        "AUS": {"name": "Australia APVMA / FSANZ", "url": "https://portal.apvma.gov.au/pubcris", "secondary_url": "https://www.foodstandards.gov.au/"},
     }
     with db_session() as conn:
         with conn.cursor() as cur:
@@ -353,7 +437,7 @@ async def get_market_coverage(response: Response):
                 WHERE market_code = ANY(%s)
                 GROUP BY market_code
                 ORDER BY market_code;
-            """, (["VN", "EU", "US", "KR", "JP", "CN", "CODEX"],))
+            """, (["VN", "EU", "US", "KR", "JP", "CN", "CODEX", "AUS"],))
             rows = cur.fetchall()
     return {"items": rows}
 
@@ -375,7 +459,7 @@ async def list_commodities(response: Response, q: Optional[str] = Query(default=
 
 @app.get("/api/v1/documents")
 async def list_regulatory_documents(
-    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
+    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX,AUS"),
     ingredient_slug: Optional[str] = Query(default=None),
     commodity_id: Optional[str] = Query(default=None),
     year: Optional[int] = Query(default=None, ge=1900, le=2200),
@@ -383,7 +467,7 @@ async def list_regulatory_documents(
 ):
     market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
     if not market_list:
-        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
+        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX", "AUS"]
     document_limit = 500
 
     with db_session() as conn:
@@ -681,11 +765,13 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
 
     return {
         "record_id": f"{row_key}_{m_code}",
-        "current_mrl": float(active_rec["mrl_value"]) if (active_rec and active_rec["mrl_value"] is not None) else None,
+        "current_mrl": float(active_rec["mrl_value"]) if (active_rec and active_rec["mrl_value"] is not None and not active_rec.get("mrl_value_text")) else None,
+        "current_mrl_text": active_rec.get("mrl_value_text") if active_rec else None,
         "previous_mrl": float(previous_rec["mrl_value"]) if (previous_rec and previous_rec["mrl_value"] is not None) else None,
         "previous_is_lod": bool(previous_rec["is_lod"]) if previous_rec else False,
         "previous_doc_number": previous_rec["document_number"] if previous_rec else None,
-        "upcoming_mrl": float(upcoming_rec["mrl_value"]) if (upcoming_rec and upcoming_rec["mrl_value"] is not None) else None,
+        "upcoming_mrl": float(upcoming_rec["mrl_value"]) if (upcoming_rec and upcoming_rec["mrl_value"] is not None and not upcoming_rec.get("mrl_value_text")) else None,
+        "upcoming_mrl_text": upcoming_rec.get("mrl_value_text") if upcoming_rec else None,
         "upcoming_is_lod": bool(upcoming_rec["is_lod"]) if upcoming_rec else False,
         "upcoming_effective_date": str(upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) if upcoming_rec and (upcoming_rec["valid_from"] or upcoming_rec["effective_date"]) else None,
         "upcoming_doc_number": upcoming_rec["document_number"] if upcoming_rec else None,
@@ -713,11 +799,11 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
 @app.get("/api/v1/ingredients/{slug}/matrix")
 async def get_ingredient_matrix(
     slug: str,
-    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
+    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX,AUS"),
 ):
     market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
     if not market_list:
-        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
+        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX", "AUS"]
 
     with db_session() as conn:
         with conn.cursor() as cur:
@@ -743,6 +829,7 @@ async def get_ingredient_matrix(
                     mr.market_code,
                     mr.status,
                     mr.mrl_value,
+                    to_jsonb(mr)->>'mrl_value_text' AS mrl_value_text,
                     mr.is_lod,
                     mr.is_default_mrl,
                     mr.market_residue_definition,
@@ -808,14 +895,14 @@ def ensure_market_status_table(conn):
 @app.get("/api/v1/commodities/{commodity_id}/matrix")
 async def get_commodity_matrix(
     commodity_id: str,
-    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX"),
+    markets: Optional[str] = Query(default="VN,EU,US,KR,JP,CN,CODEX,AUS"),
     q: Optional[str] = Query(default="", description="Loc nhanh ten hoat chat"),
     only_banned_vn: bool = Query(default=False, description="Chi hien hoat chat cam tai VN"),
     only_regulated: bool = Query(default=True, description="Chi hien hoat chat co quy dinh tai thi truong dang chon"),
 ):
     market_list = [m.strip().upper() for m in (markets or "").split(",") if m.strip()]
     if not market_list:
-        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX"]
+        market_list = ["VN", "EU", "US", "KR", "JP", "CN", "CODEX", "AUS"]
 
     with db_session() as conn:
         ensure_market_status_table(conn)
@@ -865,6 +952,7 @@ async def get_commodity_matrix(
                     mr.market_code,
                     mr.status,
                     mr.mrl_value,
+                    to_jsonb(mr)->>'mrl_value_text' AS mrl_value_text,
                     mr.is_lod,
                     mr.is_default_mrl,
                     mr.market_residue_definition,

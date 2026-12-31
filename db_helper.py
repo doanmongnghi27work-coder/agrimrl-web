@@ -20,18 +20,26 @@ def ensure_mrl_bulletins_table(conn):
                 effective_date DATE,
                 affected_commodities TEXT,
                 summary TEXT,
+                content_text TEXT,
+                comparison_rows JSONB NOT NULL DEFAULT '[]'::jsonb,
+                image_data_url TEXT,
                 source_url TEXT,
                 is_published BOOLEAN NOT NULL DEFAULT FALSE,
                 created_at TIMESTAMPTZ DEFAULT NOW(),
                 updated_at TIMESTAMPTZ DEFAULT NOW(),
                 CONSTRAINT mrl_bulletins_period_format CHECK (period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
-                CONSTRAINT mrl_bulletins_market_valid CHECK (market IN ('VN', 'EU', 'US', 'KR', 'JP', 'CN', 'CODEX', 'ALL')),
+                CONSTRAINT mrl_bulletins_market_valid CHECK (market IN ('VN', 'EU', 'US', 'KR', 'JP', 'CN', 'CODEX', 'AUS', 'ALL')),
                 CONSTRAINT mrl_bulletins_status_valid CHECK (status IN ('upcoming', 'active'))
             );
             CREATE INDEX IF NOT EXISTS idx_mrl_bulletins_public_period_market
                 ON mrl_bulletins (period DESC, market)
                 WHERE is_published = TRUE;
         """)
+        cur.execute("ALTER TABLE mrl_bulletins ADD COLUMN IF NOT EXISTS content_text TEXT;")
+        cur.execute("ALTER TABLE mrl_bulletins ADD COLUMN IF NOT EXISTS comparison_rows JSONB NOT NULL DEFAULT '[]'::jsonb;")
+        cur.execute("ALTER TABLE mrl_bulletins ADD COLUMN IF NOT EXISTS image_data_url TEXT;")
+        cur.execute("ALTER TABLE mrl_bulletins DROP CONSTRAINT IF EXISTS mrl_bulletins_market_valid;")
+        cur.execute("ALTER TABLE mrl_bulletins ADD CONSTRAINT mrl_bulletins_market_valid CHECK (market IN ('VN','EU','US','KR','JP','CN','CODEX','AUS','ALL'));")
     conn.commit()
 
 
@@ -50,7 +58,7 @@ def list_mrl_bulletins(conn, period=None, market=None, published_only=False):
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, period, market, title, doc_number, status, effective_date::text AS effective_date, "
-            "affected_commodities, summary, source_url, is_published, created_at::text AS created_at, "
+            "affected_commodities, summary, content_text, comparison_rows, image_data_url, source_url, is_published, created_at::text AS created_at, "
             "updated_at::text AS updated_at FROM mrl_bulletins" + where + " ORDER BY period DESC, "
             "effective_date DESC NULLS LAST, market, id DESC;",
             tuple(params),
@@ -67,13 +75,13 @@ def create_mrl_bulletin(conn, values):
         cur.execute("""
             INSERT INTO mrl_bulletins (
                 period, market, title, doc_number, status, effective_date,
-                affected_commodities, summary, source_url, is_published
+                affected_commodities, summary, content_text, comparison_rows, image_data_url, source_url, is_published
             ) VALUES (
                 %(period)s, %(market)s, %(title)s, %(doc_number)s, %(status)s, %(effective_date)s,
-                %(affected_commodities)s, %(summary)s, %(source_url)s, %(is_published)s
+                %(affected_commodities)s, %(summary)s, %(content_text)s, %(comparison_rows)s, %(image_data_url)s, %(source_url)s, %(is_published)s
             )
             RETURNING id, period, market, title, doc_number, status, effective_date::text AS effective_date,
-                      affected_commodities, summary, source_url, is_published,
+                      affected_commodities, summary, content_text, comparison_rows, image_data_url, source_url, is_published,
                       created_at::text AS created_at, updated_at::text AS updated_at;
         """, values)
         return cur.fetchone()
@@ -86,10 +94,11 @@ def update_mrl_bulletin(conn, bulletin_id, values):
                 period = %(period)s, market = %(market)s, title = %(title)s,
                 doc_number = %(doc_number)s, status = %(status)s, effective_date = %(effective_date)s,
                 affected_commodities = %(affected_commodities)s, summary = %(summary)s,
+                content_text = %(content_text)s, comparison_rows = %(comparison_rows)s, image_data_url = %(image_data_url)s,
                 source_url = %(source_url)s, is_published = %(is_published)s, updated_at = NOW()
             WHERE id = %(id)s
             RETURNING id, period, market, title, doc_number, status, effective_date::text AS effective_date,
-                      affected_commodities, summary, source_url, is_published,
+                      affected_commodities, summary, content_text, comparison_rows, image_data_url, source_url, is_published,
                       created_at::text AS created_at, updated_at::text AS updated_at;
         """, {**values, "id": bulletin_id})
         return cur.fetchone()
