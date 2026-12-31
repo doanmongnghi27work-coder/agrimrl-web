@@ -43,11 +43,31 @@ def _foreign_key_tables(cur):
 
 def _ingredient_groups(rows):
     groups = []
+    exact_groups = {}
+    truncated_groups = []
     for row in rows:
-        match = next((group for group in groups
-                      if ingredient_names_match(group[0]["standard_name_en"], row["standard_name_en"])), None)
+        raw = str(row["standard_name_en"] or "").strip()
+        key = canonical_ingredient_key(raw)
+        if not key:
+            continue
+        is_truncated = len(raw) >= 98 and len(key) >= 90
+        match = exact_groups.get(key)
+        if match is None and truncated_groups:
+            match = next(
+                (group for cand_key, group in truncated_groups if key.startswith(cand_key)),
+                None,
+            )
+        if match is None and is_truncated:
+            match = next(
+                (group for cand_key, group in exact_groups.items() if cand_key.startswith(key)),
+                None,
+            )
         if match is None:
-            groups.append([row])
+            group = [row]
+            groups.append(group)
+            exact_groups[key] = group
+            if is_truncated:
+                truncated_groups.append((key, group))
         else:
             match.append(row)
     return [group for group in groups if len(group) > 1]
