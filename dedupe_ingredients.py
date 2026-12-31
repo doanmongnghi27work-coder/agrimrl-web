@@ -116,7 +116,7 @@ def _merge_aliases(cur, keeper_id, duplicate_names):
 
 def _delete_by_primary_keys(cur, table, primary_key, rows):
     if not rows:
-        return
+        return 0
     if len(primary_key) == 1:
         query = sql.SQL("DELETE FROM {} WHERE {}::text = ANY(%s)").format(
             sql.Identifier(table), sql.Identifier(primary_key[0]))
@@ -230,9 +230,11 @@ def audit_or_dedupe(apply=False):
             if apply:
                 cur.execute("SELECT pg_advisory_xact_lock(hashtext('agrimrl:dedupe-ingredients'))")
                 ensure_full_ingredient_names(conn)
-                for item in report:
+                total = len(report)
+                for idx, item in enumerate(report, start=1):
                     keeper_id = item["keeper"]["id"]
                     duplicate_ids = [row["id"] for row in item["duplicates"]]
+                    print(f"[{idx}/{total}] merging {item['canonical_ingredient_key']} (dups={len(duplicate_ids)})", flush=True)
                     _merge_aliases(cur, keeper_id, [row["name"] for row in item["duplicates"]])
                     counts = _merge_mrl_records(cur, duplicate_ids, keeper_id)
                     status_rows_moved = _merge_market_status(cur, duplicate_ids, keeper_id)
@@ -246,6 +248,7 @@ def audit_or_dedupe(apply=False):
                             (keeper_id, duplicate_ids))
                     cur.execute("DELETE FROM active_ingredients WHERE ingredient_id::text = ANY(%s)", (duplicate_ids,))
                     item["apply_result"] = {**counts, "market_status_rows_moved": status_rows_moved}
+                    conn.commit()
                 conn.commit()
                 print("APPLY=COMMITTED")
             else:
