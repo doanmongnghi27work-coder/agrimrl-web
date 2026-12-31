@@ -1012,9 +1012,9 @@ async def get_commodity_matrix(
                     )
                     markets_obj[m_code] = cell
                     has_current_mrl = bool(cell) and (
-                        cell.get("current_mrl") is not None or bool(cell.get("current_mrl_text"))
+                        cell.get("current_mrl") is not None or bool(cell.get("current_mrl_text")))
                     has_upcoming_mrl = bool(cell) and (
-                        cell.get("upcoming_mrl") is not None or bool(cell.get("upcoming_mrl_text"))
+                        cell.get("upcoming_mrl") is not None or bool(cell.get("upcoming_mrl_text")))
                     if has_current_mrl or has_upcoming_mrl:
                         has_regulation = True
 
