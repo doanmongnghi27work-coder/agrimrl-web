@@ -930,6 +930,7 @@ async def get_commodity_matrix(
                           mr.mrl_value IS NOT NULL
                           OR NULLIF(BTRIM(COALESCE(to_jsonb(mr)->>'mrl_value_text', '')), '') IS NOT NULL
                       )
+                      AND NOT (mr.market_code IN ('JP', 'KR') AND mr.is_default_mrl = TRUE)
                 )
                 SELECT
                     ai.ingredient_id::text AS ingredient_id,
@@ -1014,7 +1015,8 @@ async def get_commodity_matrix(
                         cell.get("current_mrl") is not None or bool(cell.get("current_mrl_text")))
                     has_upcoming_mrl = bool(cell) and (
                         cell.get("upcoming_mrl") is not None or bool(cell.get("upcoming_mrl_text")))
-                    if has_current_mrl or has_upcoming_mrl:
+                    is_synthetic_default = (m_code in ("JP", "KR") and bool(cell) and bool(cell.get("is_default_mrl")))
+                    if (has_current_mrl or has_upcoming_mrl) and not is_synthetic_default:
                         has_regulation = True
 
                 if only_regulated and not has_regulation:

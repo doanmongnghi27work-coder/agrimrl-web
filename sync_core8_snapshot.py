@@ -351,31 +351,54 @@ def fetch_eu_source(eu_excel_paths=None):
 
 def fetch_us_source():
     try:
-        from sync_us_ecfr import get_latest_title40_date, fetch_part180_xml, parse_part180_records
+        from sync_us_ecfr import (
+            get_latest_title40_date,
+            fetch_part180_xml,
+            clean_xml_text,
+            parse_section_header,
+            match_target_commodities,
+            parse_ppm_value,
+        )
         as_of = get_latest_title40_date()
         xml_bytes = fetch_part180_xml(as_of)
-        raw_records = parse_part180_records(xml_bytes)
+        root = ET.fromstring(xml_bytes)
         by_comm = {}
-        for rec in raw_records:
-            target = rec.get("commodity_en") or rec.get("target")
-            name = clean_raw_name(rec.get("ingredient_name") or rec.get("chemical") or rec.get("pesticide"))
-            val = rec.get("mrl_value") if "mrl_value" in rec else rec.get("mrl")
-            parsed = parse_mrl_raw(val, market_code="US")
-            if not target or not name or parsed is None:
+        for div8 in root.findall(".//DIV8"):
+            head_text = clean_xml_text(div8.find("HEAD"))
+            sec_num, subst_name = parse_section_header(head_text)
+            if not sec_num or not subst_name:
                 continue
-            by_comm.setdefault(target, []).append({
-                "ingredient_name": name,
-                "mrl_value": parsed["mrl_value"],
-                "mrl_value_text": parsed["mrl_value_text"],
-                "is_lod": parsed["is_lod"],
-                "is_default_mrl": False,
-                "valid_from": as_of or date.today().isoformat(),
-                "residue_definition": name,
-                "footnotes": f"US eCFR 40 CFR Part 180 ({as_of})",
-                "doc_number": f"40 CFR Part 180 ({as_of})",
-                "doc_title": "US eCFR Title 40 Part 180 - Tolerances and Exemptions",
-                "source_url": "https://www.ecfr.gov/current/title-40/chapter-I/subchapter-E/part-180",
-            })
+            name = clean_raw_name(subst_name)
+            best_by_comm = {}
+            for tbl in div8.findall(".//TABLE"):
+                for tr in tbl.findall(".//TR"):
+                    cells = [clean_xml_text(td) for td in tr.findall("./TD")]
+                    if len(cells) < 2:
+                        continue
+                    us_comm = cells[0]
+                    ppm_val = parse_ppm_value(cells[1])
+                    if ppm_val is None:
+                        continue
+                    for target_en in match_target_commodities(us_comm):
+                        if target_en not in best_by_comm:
+                            best_by_comm[target_en] = (ppm_val, us_comm, cells[2] if len(cells) >= 3 else "")
+            for target_en, (ppm_val, us_comm, exp_date) in best_by_comm.items():
+                footnote = f"US EPA Commodity: {us_comm}"
+                if exp_date and exp_date not in ("None", "—", "-"):
+                    footnote += f" (Het han/thu hoi: {exp_date})"
+                by_comm.setdefault(target_en, []).append({
+                    "ingredient_name": name,
+                    "mrl_value": ppm_val,
+                    "mrl_value_text": None,
+                    "is_lod": False,
+                    "is_default_mrl": False,
+                    "valid_from": as_of or date.today().isoformat(),
+                    "residue_definition": name,
+                    "footnotes": footnote,
+                    "doc_number": f"40 CFR § {sec_num}",
+                    "doc_title": head_text[:450],
+                    "source_url": f"https://www.ecfr.gov/current/title-40/chapter-I/subchapter-E/part-180/subpart-C/section-{sec_num}",
+                })
         return by_comm, f"eCFR:{as_of}"
     except Exception as exc:
         return {}, f"ERROR:{exc}"
@@ -705,8 +728,11 @@ def apply_pair_snapshot(conn, commodity_id: str, market_code: str, rows: list, m
             ing_id = ing_map.get(clean_raw_name(r["ingredient_name"]).casefold())
             if not ing_id:
                 continue
-            dnum = r.get("doc_number") or f"{market_code} Snapshot {date.today().isoformat()}"
             m_val = r["mrl_value"]
+            if m_val is None and not has_text_col:
+                # Without mrl_value_text column, do not insert blank/NULL placeholder rows (e.g. 'No MRL Required').
+                continue
+            dnum = r.get("doc_number") or f"{market_code} Snapshot {date.today().isoformat()}"
             if m_val is None and not mrl_val_nullable:
                 m_val = 0.0
             status = r.get("status") or "active"

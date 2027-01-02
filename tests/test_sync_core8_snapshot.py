@@ -135,6 +135,7 @@ class MatrixAndSnapshotTests(unittest.TestCase):
         self.assertNotIn("UNION", ids_query)
         self.assertNotIn("market_ingredient_status", ids_query)
         self.assertNotIn("is_default_mrl = FALSE", ids_query)
+        self.assertIn("mr.market_code IN ('JP', 'KR') AND mr.is_default_mrl = TRUE", ids_query)
         self.assertIn("mrl_value IS NOT NULL", ids_query)
         self.assertEqual(res["total_ingredients"], 1)
         self.assertEqual(res["rows"][0]["standard_name_en"], "Abamectin (R)")
