@@ -926,11 +926,10 @@ async def get_commodity_matrix(
                     FROM mrl_records mr
                     WHERE mr.commodity_id::text = %s
                       AND mr.market_code = ANY(%s)
-                    UNION
-                    SELECT DISTINCT mis.ingredient_id
-                    FROM market_ingredient_status mis
-                    WHERE mis.market_code = ANY(%s)
-                      AND mis.regulation_status IN ('allowed', 'banned')
+                      AND (
+                          mr.mrl_value IS NOT NULL
+                          OR NULLIF(BTRIM(COALESCE(to_jsonb(mr)->>'mrl_value_text', '')), '') IS NOT NULL
+                      )
                 )
                 SELECT
                     ai.ingredient_id::text AS ingredient_id,
@@ -944,7 +943,7 @@ async def get_commodity_matrix(
                   AND (%s = '%%' OR ai.standard_name_en ILIKE %s OR ai.cas_number ILIKE %s)
                   AND (%s = FALSE OR ai.is_banned_in_vn = TRUE)
                 ORDER BY ai.standard_name_en ASC;
-            """, (commodity_id, market_list, market_list, only_regulated, keyword, keyword, keyword, only_banned_vn))
+            """, (commodity_id, market_list, only_regulated, keyword, keyword, keyword, only_banned_vn))
             ingredient_rows = cur.fetchall()
 
             cur.execute("""
