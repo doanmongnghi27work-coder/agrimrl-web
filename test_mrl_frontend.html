@@ -87,6 +87,11 @@
       return COMMODITY_VI_MAP[key] || comm.name_vi || comm.name_en || "";
     }
 
+    function formatMrlValue(value, text, isLod) {
+      const display = text || (value ?? "");
+      return String(display) + (isLod && !String(display).includes("*") ? "*" : "");
+    }
+
     function normalizeSearch(str) {
       return (str || "")
         .toString()
@@ -943,7 +948,7 @@
           return <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-400 italic">— Ngoài DM</td>;
         }
 
-        if (c.market_status === "allowed" && c.current_mrl === null) {
+        if (c.market_status === "allowed" && c.current_mrl === null && !c.current_mrl_text) {
           return (
             <td key={colLabel} className="py-2 px-2.5 align-top">
               <button
@@ -961,26 +966,12 @@
           return <td key={colLabel} className="py-2.5 px-3"><span className="inline-block px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[11px]">Cấm</span></td>;
         }
 
-        if (c.is_default_mrl && c.current_mrl !== null) {
-          if (viewMode === "commodity") {
-            return <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-300"> </td>;
-          }
-          return (
-            <td key={colLabel} className="py-2 px-2.5 align-top">
-              <button type="button" onClick={() => setActiveCell({ commodity: rowLabel, market: colLabel, ingredient: ingredientName, ingredientSlug, ...(c || {}) })}
-                className="w-full text-left p-1.5 rounded-lg border border-transparent hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-400 transition group">
-                <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[11px]">Mặc định</span>
-              </button>
-            </td>
-          );
-        }
-
-        if (c.current_mrl === null) {
+        if (c.current_mrl === null && !c.current_mrl_text) {
           return <td key={colLabel} className="py-2.5 px-3 text-[11px] text-slate-400 italic">Chưa XĐ</td>;
         }
 
         const hasPrevious = c.previous_mrl !== null && c.previous_mrl !== c.current_mrl;
-        const hasUpcoming = (c.upcoming_mrl !== null || c.upcoming_mrl_text) && c.upcoming_mrl !== c.current_mrl;
+        const hasUpcoming = c.upcoming_mrl != null || Boolean(c.upcoming_mrl_text);
 
         return (
           <td key={colLabel} className="py-2 px-2.5 align-top">
@@ -992,10 +983,10 @@
               <div>
                 {hasPrevious && <div className="text-[10px] text-slate-400 line-through">Cũ: {c.previous_mrl}{c.previous_is_lod ? "*" : ""} {c.unit}</div>}
                 <div className="flex items-baseline gap-1">
-                  <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">{c.current_mrl_text || c.current_mrl}{c.is_lod ? "*" : ""}</span>
+                  <span className="font-bold text-sm text-slate-900 group-hover:text-emerald-700 tabular-nums">{formatMrlValue(c.current_mrl, c.current_mrl_text, c.is_lod)}</span>
                   <span className="text-[10px] text-slate-500">{c.unit}</span>
                 </div>
-                {hasUpcoming && <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">Sắp tới: {c.upcoming_mrl_text || c.upcoming_mrl}{c.upcoming_is_lod ? "*" : ""}{c.upcoming_effective_date ? ` · Từ ${new Date(`${c.upcoming_effective_date}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{c.upcoming_doc_number ? ` · ${c.upcoming_doc_number}` : ""}</div>}
+                {hasUpcoming && <div className="mt-0.5 px-1 py-0.5 bg-amber-100 text-amber-900 rounded text-[9px] font-semibold">Sắp tới: {formatMrlValue(c.upcoming_mrl, c.upcoming_mrl_text, c.upcoming_is_lod)}{c.upcoming_effective_date ? ` · Từ ${new Date(`${c.upcoming_effective_date}T00:00:00`).toLocaleDateString("vi-VN")}` : ""}{c.upcoming_doc_number ? ` · ${c.upcoming_doc_number}` : ""}</div>}
               </div>
             </button>
           </td>
@@ -2011,10 +2002,9 @@
                           const value =
                             m === "VN" && r.is_banned_in_vn ? "Cấm" :
                             !cell ? "" :
-                            cell.market_status === "allowed" && cell.current_mrl === null ? "Chưa XĐ" :
+                            cell.market_status === "allowed" && cell.current_mrl === null && !cell.current_mrl_text ? "Chưa XĐ" :
                             cell.market_status === "banned" ? "Cấm" :
-                            cell.is_default_mrl ? "" :
-                            `${cell.current_mrl}${cell.is_lod ? "*" : ""}`;
+                            formatMrlValue(cell.current_mrl, cell.current_mrl_text, cell.is_lod);
                           const cls = value === "Cấm" ? "pdf-status-ban" : value === "Chưa XĐ" ? "pdf-status-na" : value === "" ? "pdf-status-muted" : "";
                           return <td key={m} className={cls}>{value}</td>;
                         })}
@@ -2028,10 +2018,9 @@
                           const cell = r.markets?.[m];
                           const value =
                             !cell ? "" :
-                            cell.market_status === "allowed" && cell.current_mrl === null ? "Chưa XĐ" :
+                            cell.market_status === "allowed" && cell.current_mrl === null && !cell.current_mrl_text ? "Chưa XĐ" :
                             cell.market_status === "banned" ? "Cấm" :
-                            cell.is_default_mrl ? "" :
-                            `${cell.current_mrl}${cell.is_lod ? "*" : ""}`;
+                            formatMrlValue(cell.current_mrl, cell.current_mrl_text, cell.is_lod);
                           const cls = value === "Cấm" ? "pdf-status-ban" : value === "Chưa XĐ" ? "pdf-status-na" : value === "" ? "pdf-status-muted" : "";
                           return <td key={m} className={cls}>{value}</td>;
                         })}
@@ -2143,22 +2132,16 @@
                           Cấm
                         </span>
                       </div>
-                    ) : activeCell.current_mrl === null ? (
+                    ) : activeCell.current_mrl === null && !activeCell.current_mrl_text ? (
                       <div className="mt-1">
                         <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold text-sm">
                           Chưa XĐ (Chưa quy định MRL riêng)
                         </span>
                       </div>
-                    ) : activeCell.is_default_mrl ? (
-                      <div className="mt-1">
-                        <span className="px-2.5 py-1 rounded bg-slate-100 text-slate-700 font-bold text-sm">
-                          Ngoài DM
-                        </span>
-                      </div>
                     ) : (
                       <div className="flex items-baseline gap-2 mt-1 flex-wrap">
                         <span className="text-2xl font-extrabold text-emerald-700 tabular-nums">
-                          {activeCell.current_mrl_text || activeCell.current_mrl}{activeCell.is_lod ? "*" : ""}
+                          {formatMrlValue(activeCell.current_mrl, activeCell.current_mrl_text, activeCell.is_lod)}
                         </span>
                         <span className="text-sm font-normal text-slate-600">mg/kg</span>
                         {activeCell.is_lod && (

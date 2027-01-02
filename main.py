@@ -682,6 +682,16 @@ async def search_ingredients(
             return {"total": len(rows), "items": rows}
 
 
+def numeric_mrl_value(record):
+    """Expose numeric limits alongside their original text without interpreting qualitative labels."""
+    if not record or record.get("mrl_value") is None:
+        return None
+    text = str(record.get("mrl_value_text") or "").strip()
+    if text and not re.fullmatch(r"[<>=]?\s*\d+(?:[.,]\d+)?\s*(?:\*|\(\*\)|LOD|LOQ)?", text, re.I):
+        return None
+    return float(record["mrl_value"])
+
+
 def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
     active_records = []
     previous_records = []
@@ -766,12 +776,12 @@ def build_cell_payload(records_for_cell, row_key, m_code, market_status=None):
 
     return {
         "record_id": f"{row_key}_{m_code}",
-        "current_mrl": float(active_rec["mrl_value"]) if (active_rec and active_rec["mrl_value"] is not None and not active_rec.get("mrl_value_text")) else None,
+        "current_mrl": numeric_mrl_value(active_rec),
         "current_mrl_text": active_rec.get("mrl_value_text") if active_rec else None,
         "previous_mrl": float(previous_rec["mrl_value"]) if (previous_rec and previous_rec["mrl_value"] is not None) else None,
         "previous_is_lod": bool(previous_rec["is_lod"]) if previous_rec else False,
         "previous_doc_number": previous_rec["document_number"] if previous_rec else None,
-        "upcoming_mrl": float(upcoming_rec["mrl_value"]) if (upcoming_rec and upcoming_rec["mrl_value"] is not None and not upcoming_rec.get("mrl_value_text")) else None,
+        "upcoming_mrl": numeric_mrl_value(upcoming_rec),
         "upcoming_mrl_text": upcoming_rec.get("mrl_value_text") if upcoming_rec else None,
         "upcoming_is_default_mrl": bool(upcoming_rec["is_default_mrl"]) if upcoming_rec else False,
         "upcoming_is_lod": bool(upcoming_rec["is_lod"]) if upcoming_rec else False,
