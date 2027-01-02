@@ -182,10 +182,10 @@ def find_eu_excel_files(explicit_paths=None):
     if explicit_paths:
         return [str(Path(p)) for p in explicit_paths if os.path.isfile(p)]
     patterns = [
-        "Export_Pesticide_residue_CurrentMRl*.xlsx",
-        "data/Export_Pesticide_residue_CurrentMRl*.xlsx",
-        "/home/antigravity/upload/Export_Pesticide_residue_CurrentMRl*.xlsx",
-        "/home/antigravity/Export_Pesticide_residue_CurrentMRl*.xlsx",
+        "Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
+        "data/Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
+        "/home/antigravity/upload/Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
+        "/home/antigravity/Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
     ]
     found = []
     for pat in patterns:
@@ -194,7 +194,7 @@ def find_eu_excel_files(explicit_paths=None):
     return list(dict.fromkeys(found))
 
 
-def parse_eu_excel(path: str):
+def parse_eu_excel(path: str, source_counts=None):
     """
     Parse official EU Excel export (Export_Pesticide_residue_CurrentMRl*.xlsx).
     Recognizes headers [Code, Pesticide residue, Maximum residue level]
@@ -249,6 +249,8 @@ def parse_eu_excel(path: str):
                 if not target_en:
                     continue
                 raw_counts[target_en] += 1
+                if source_counts is not None:
+                    source_counts[target_en] += 1
 
                 # Repeated export rows are not separate regulations. Keep distinct
                 # values and residue qualifiers, including (R), (F) and (R,F).
@@ -349,16 +351,19 @@ def load_eu_xml_fallback(data_dir: str = "data"):
     return by_commodity, f"eu_mrl*.xml ({len(xml_files)} files)"
 
 
-def fetch_eu_source(eu_excel_paths=None):
+def fetch_eu_source(eu_excel_paths=None, source_counts=None):
     excel_files = find_eu_excel_files(eu_excel_paths)
     if excel_files:
         merged = {}
         for path in excel_files:
-            part = parse_eu_excel(path)
+            part_counts = Counter()
+            part = parse_eu_excel(path, part_counts)
             for en_name, rows in part.items():
                 # Single official Excel source per commodity: keep first file that covers it
                 if en_name not in merged and rows:
                     merged[en_name] = rows
+                    if source_counts is not None:
+                        source_counts[en_name] = part_counts[en_name]
         return merged, f"excel:{','.join(os.path.basename(p) for p in excel_files)}"
     return load_eu_xml_fallback()
 
@@ -589,9 +594,9 @@ def fetch_kr_source():
         return {}, f"ERROR:{exc}"
 
 
-def fetch_market_source(market_code: str, eu_excel_paths=None):
+def fetch_market_source(market_code: str, eu_excel_paths=None, source_counts=None):
     if market_code == "EU":
-        return fetch_eu_source(eu_excel_paths)
+        return fetch_eu_source(eu_excel_paths, source_counts)
     if market_code == "US":
         return fetch_us_source()
     if market_code == "JP":
@@ -843,6 +848,21 @@ def compare_snapshot(conn, commodity_id, market_code, source_rows):
             "update": changed, "delete": sum(removed.values()) - changed}
 
 
+def deduplicate_source_rows(rows):
+    """Remove identical source records while retaining distinct dates and definitions."""
+    seen = set()
+    result = []
+    for row in rows:
+        key = (clean_raw_name(row["ingredient_name"]).casefold(), row.get("mrl_value"),
+               row.get("mrl_value_text"), bool(row.get("is_lod")), bool(row.get("is_default_mrl")),
+               row.get("status") or "active", row.get("valid_from"), row.get("doc_number"),
+               row.get("residue_definition"))
+        if key not in seen:
+            seen.add(key)
+            result.append(row)
+    return result
+
+
 def fetch_api_matrix_rows(commodity_id: str, market_code: str, api_base: str = "") -> int:
     if api_base:
         import json
@@ -938,8 +958,10 @@ def main(argv=None):
 
     try:
         for market_code in selected_markets:
+            source_counts = Counter()
             try:
-                data_by_en, source_label = fetch_market_source(market_code, eu_excel_paths=args.eu_excel)
+                data_by_en, source_label = fetch_market_source(market_code, eu_excel_paths=args.eu_excel,
+                                                               source_counts=source_counts)
             except Exception as exc:
                 data_by_en, source_label = {}, f"ERROR:{exc}"
             print(f"[SOURCE] {market_code}: {source_label} (commodities={len(data_by_en)})")
@@ -948,7 +970,9 @@ def main(argv=None):
                 comm_id = comm.get("commodity_id")
                 en_name = comm["name_en"]
                 codex = comm["codex_code"]
-                src_rows = data_by_en.get(en_name, [])
+                raw_rows = data_by_en.get(en_name, [])
+                raw_count = source_counts.get(en_name, len(raw_rows))
+                src_rows = deduplicate_source_rows(raw_rows)
                 src_count = len(src_rows)
 
                 db_count = "-"
@@ -981,15 +1005,15 @@ def main(argv=None):
                     except Exception as exc:
                         api_count = f"ERR:{exc}"
 
-                report_rows.append((f"{comm['name_vi']} / {en_name}", codex, market_code, src_count, db_count, api_count, changes, status))
+                report_rows.append((f"{comm['name_vi']} / {en_name}", codex, market_code, raw_count, src_count, db_count, api_count, changes, status))
     finally:
         if conn:
             conn.close()
 
-    print("\n| Commodity | Codex | Market | source_rows (deduplicated) | db_rows | api_matrix_rows | add / update / delete | status |")
-    print("|---|---|---|---:|---:|---:|---|---|")
-    for label, codex, m_code, src_c, db_c, api_c, changes, st in report_rows:
-        print(f"| {label} | {codex} | {m_code} | {src_c} | {db_c} | {api_c} | {changes} | {st} |")
+    print("\n| Commodity | Codex | Market | source_rows | unique_rows | db_rows | api_matrix_rows | add / update / delete | status |")
+    print("|---|---|---|---:|---:|---:|---:|---|---|")
+    for label, codex, m_code, raw_c, src_c, db_c, api_c, changes, st in report_rows:
+        print(f"| {label} | {codex} | {m_code} | {raw_c} | {src_c} | {db_c} | {api_c} | {changes} | {st} |")
     return 0
 
 

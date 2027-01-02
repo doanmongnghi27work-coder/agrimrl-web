@@ -57,6 +57,11 @@ class FakeConnection:
 
 
 class MatrixAndSnapshotTests(unittest.TestCase):
+    def test_deduplicate_source_preserves_distinct_dates_and_values(self):
+        row = {"ingredient_name": "Copper (F)", "mrl_value": 0.01, "valid_from": "2026-01-01"}
+        rows = [row, dict(row), {**row, "valid_from": "2027-01-01"}, {**row, "mrl_value": 0.02}]
+        self.assertEqual(len(snap.deduplicate_source_rows(rows)), 3)
+
     def test_read_only_snapshot_comparison_counts_changes(self):
         def record(name, value):
             return {"standard_name_en": name, "mrl_value": value, "is_lod": False,
