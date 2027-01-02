@@ -39,6 +39,10 @@ class ImportSchemaTests(unittest.TestCase):
                 self.assertIn("Identifier('" + key + "')", queries)
                 self.assertNotIn("Identifier('record_id')", queries)
                 self.assertNotIn("'historical'", queries)
+                self.assertIn("JOIN regulatory_documents rd", queries)
+                self.assertIn("rd.document_number LIKE 'Reg. (EU) %%'", queries)
+                self.assertIn("source_url = COALESCE(%s, source_url)", queries)
+                self.assertIn("effective_date = COALESCE(%s, effective_date)", queries)
 
     def test_invalid_enum_is_rejected(self):
         schema = strict_schema()

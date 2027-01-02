@@ -10,24 +10,37 @@ concurrency:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install dependency
-        run: python -m pip install psycopg2-binary
-      - name: Compile Python and verify EU importer tests
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify importer and audit code
         run: |
-          python -c "import pathlib, py_compile; files=list(pathlib.Path('.').rglob('*.py')); [py_compile.compile(str(p), doraise=True) for p in files]; print(f'compiled={len(files)}')"
-          python -m unittest discover -s tests -p 'test_import_eu_xml.py'
+          python -m unittest discover -s tests -p 'test_*.py'
+          python -m py_compile $(find . -name '*.py' -not -path './.venv/*')
       - name: Import EU XML and ZIP files from data
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python import_eu_xml.py
-      - name: Verify XML, Neon, and Render EU data
+      - name: Warm up Render before EU audit
+        if: always()
+        env:
+          EU_AUDIT_API_URL: https://agrimrls.onrender.com/api/v1
+        run: python -c "import audit_eu_accuracy as audit; audit.get_json(audit.LIVE_URL.removesuffix('/api/v1') + '/health')"
+      - name: Audit EU data against XML, Neon, and Render
+        if: always()
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          RENDER_API_URL: https://agrimrls.onrender.com/api/v1
-        run: python verify_eu_sync.py
+          EU_AUDIT_API_URL: https://agrimrls.onrender.com/api/v1
+        run: python audit_eu_accuracy.py
+      - name: Upload EU audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eu-audit-report
+          path: eu_audit_report.csv
+          if-no-files-found: warn

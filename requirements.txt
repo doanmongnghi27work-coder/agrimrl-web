@@ -1,7 +1,11 @@
 fastapi
+openpyxl
 uvicorn
 asyncpg
 psycopg2-binary
 pydantic
 beautifulsoup4
 pypdf
+bcrypt
+PyJWT
+python-multipart

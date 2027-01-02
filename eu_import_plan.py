@@ -23,14 +23,14 @@ class ImportPlan:
         self.queries = {
             "commodities": sql.SQL("SELECT {} FROM commodities ORDER BY commodity_id").format(
                 sql.SQL(", ").join(map(sql.Identifier, commodity_cols))),
-            "ingredients": sql.SQL("SELECT slug, ingredient_id FROM active_ingredients"),
+            "ingredients": sql.SQL("SELECT slug, ingredient_id, standard_name_en FROM active_ingredients"),
             "find_ingredient": sql.SQL("SELECT ingredient_id FROM active_ingredients WHERE slug = %s"),
             "find_document": sql.SQL("""SELECT document_id FROM regulatory_documents
                 WHERE market_code = %s AND document_number = %s LIMIT 1"""),
             "update_document": sql.SQL("""UPDATE regulatory_documents
-                SET effective_date = CASE WHEN %s THEN %s ELSE COALESCE(effective_date, %s) END,
-                    published_date = COALESCE(published_date, %s),
-                    source_url = COALESCE(source_url, %s), title = COALESCE(%s, title)
+                SET effective_date = COALESCE(%s, effective_date),
+                    published_date = COALESCE(%s, published_date),
+                    source_url = COALESCE(%s, source_url), title = COALESCE(%s, title)
                 WHERE document_id = %s"""),
             "stage": sql.SQL("CREATE TEMP TABLE eu_stage ON COMMIT DROP AS SELECT {} FROM mrl_records WITH NO DATA").format(columns),
             "stage_insert": sql.SQL("INSERT INTO eu_stage VALUES ({})").format(
@@ -70,7 +70,9 @@ class ImportPlan:
             sql.SQL("w.{} = m.{}").format(sql.Identifier(c), sql.Identifier(c)) for c in pk)
         self.queries["winners"] = sql.SQL("""CREATE TEMP TABLE eu_winners ON COMMIT DROP AS
             SELECT DISTINCT ON (m.ingredient_id, m.commodity_id) {selected}
-            FROM mrl_records m WHERE m.market_code = %s AND m.valid_from <= CURRENT_DATE
+            FROM mrl_records m
+            JOIN regulatory_documents rd ON rd.document_id = m.established_by_doc_id
+            WHERE m.market_code = %s AND m.valid_from <= CURRENT_DATE
             AND (m.status::text = %s OR EXISTS (
                 SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
                 AND s.commodity_id = m.commodity_id AND s.established_by_doc_id = m.established_by_doc_id
@@ -78,7 +80,10 @@ class ImportPlan:
             AND m.status::text = ANY(%s)
             AND EXISTS (SELECT 1 FROM eu_unique s WHERE s.ingredient_id = m.ingredient_id
                         AND s.commodity_id = m.commodity_id)
-            ORDER BY m.ingredient_id, m.commodity_id, m.valid_from DESC, {descending}
+            ORDER BY m.ingredient_id, m.commodity_id,
+                     CASE WHEN rd.document_number LIKE 'Reg. (EU) %%'
+                                OR rd.document_number LIKE 'Reg. (EC) %%' THEN 0 ELSE 1 END,
+                     m.valid_from DESC, {descending}
         """).format(selected=selected, descending=descending)
         self.queries["demote"] = sql.SQL("""UPDATE mrl_records m SET status = %s
             WHERE m.market_code = %s AND m.status::text = %s
@@ -132,7 +137,7 @@ class ImportPlan:
             ("ingredients", self.queries["ingredients"], (), False),
             ("find_ingredient", self.queries["find_ingredient"], ("eu-preflight",), False),
             ("find_document", self.queries["find_document"], ("EU", "EU preflight"), False),
-            ("update_document", self.queries["update_document"], (False, today, today, today, None, None, None), False),
+            ("update_document", self.queries["update_document"], (today, today, None, None, None), False),
             ("insert_ingredient", slug_sql, slug_params, False),
             ("insert_document", doc_sql, doc_params, False),
             ("stage", self.queries["stage"], (), True),

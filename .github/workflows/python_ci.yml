@@ -18,6 +18,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Compile application and sync scripts
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Compile all Python files
         run: |
-          python -m py_compile main.py db_helper.py auto_sync_mrl.py sync_eu_bulk.py sync_us_ecfr.py sync_kr_mfds.py sync_jp_ffcr.py sync_cn_gb2763.py sync_vn_regulation.py sync_market_masters.py
+          python -m py_compile $(find . -name '*.py' -not -path './.venv/*')
