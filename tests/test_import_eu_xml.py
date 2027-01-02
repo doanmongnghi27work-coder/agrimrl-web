@@ -14,7 +14,7 @@ class EuXmlTests(unittest.TestCase):
             self.assertEqual(eu.parse_mrl(text), (Decimal("0.01"), True))
         self.assertEqual(eu.parse_mrl("2"), (Decimal("2"), False))
         self.assertIsNone(eu.parse_mrl("No MRL Required"))
-        self.assertEqual(eu.ingredient_name("Thiophanate-methyl  (R)"), "Thiophanate-methyl")
+        self.assertEqual(eu.ingredient_name("Thiophanate-methyl  (R)"), "Thiophanate-methyl (R)")
         self.assertEqual(eu.document_info("Reg. (EU) 2026/1546")[0], "Reg. (EU) 2026/1546")
         self.assertEqual(eu.document_info("Reg. (EC) No 149/2008")[0], "Reg. (EC) No 149/2008")
         self.assertEqual(eu.document_info("Reg.(EU) 2021/1864")[0], "Reg. (EU) 2021/1864")

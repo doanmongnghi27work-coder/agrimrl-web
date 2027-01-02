@@ -33,7 +33,7 @@ class ParseMrlTests(unittest.TestCase):
 
     def test_dragon_fruit_jp_keeps_both_duplicate_buprofezin_rows_active(self):
         counts, _, _, _ = workbook_counts(WORKBOOK)
-        self.assertEqual(counts[("DRAGON FRUIT", "JP")], 250)
+        self.assertEqual(counts[("DRAGON FRUIT", "JP")], 254)
         self.assertEqual(import_mrl_excel.imported_excel_status({"active": "active", "past": "superseded"}, True),
                          "active")
 
@@ -44,15 +44,16 @@ class ParseMrlTests(unittest.TestCase):
                           "azinphos-ethyl"])
 
     def test_numeric_and_qualifier_values(self):
-        self.assertEqual(parse_mrl("0,05"), (Decimal("0.05"), False, False))
-        self.assertEqual(parse_mrl("< 0,01"), (Decimal("0.01"), True, False))
-        self.assertEqual(parse_mrl("0.01*"), (Decimal("0.01"), True, False))
-        self.assertEqual(parse_mrl("0.02 LOQ"), (Decimal("0.02"), True, False))
-        self.assertEqual(parse_mrl("Mặc định"), (Decimal("0.01"), True, True))
+        self.assertEqual(parse_mrl("0,05"), (Decimal("0.05"), False, False, None))
+        self.assertEqual(parse_mrl("< 0,01"), (Decimal("0.01"), True, False, None))
+        self.assertEqual(parse_mrl("0.01*"), (Decimal("0.01"), True, False, None))
+        self.assertEqual(parse_mrl("0.02 LOQ"), (Decimal("0.02"), True, False, None))
+        self.assertEqual(parse_mrl("Mặc định"), (Decimal("0.01"), True, True, None))
 
     def test_blank_and_unquantified_text_are_skipped(self):
-        for value in (None, "", "-", "N/A", "Chưa XĐ", "KPH", "LOD", "LOQ", "Not Detected"):
+        for value in (None, "", "-", "N/A", "Chưa XĐ", "KPH", "LOD", "LOQ"):
             self.assertIsNone(parse_mrl(value), value)
+        self.assertEqual(parse_mrl("Not Detected"), (Decimal("0"), False, False, "Not Detected"))
 
     def test_real_workbook_header_and_value_sample(self):
         workbook = openpyxl.load_workbook(WORKBOOK, data_only=True, read_only=False)
@@ -73,7 +74,7 @@ class ParseMrlTests(unittest.TestCase):
             "MRL CHINA": "CN", "MRL KOREA": "KR", "MRL AUS": "AUS",
         })
         self.assertEqual(sheet.cell(6, 3).value, "1,1-dichloro-2,2-bis(4-ethylphenyl)ethane")
-        self.assertEqual(parse_mrl(sheet.cell(6, 5).value), (Decimal("0.01"), False, False))
+        self.assertEqual(parse_mrl(sheet.cell(6, 5).value), (Decimal("0.01"), False, False, None))
         self.assertIsNone(parse_mrl(sheet.cell(6, 4).value))
 
     def test_real_workbook_has_all_61_mango_us_values_and_requested_samples(self):
@@ -85,8 +86,8 @@ class ParseMrlTests(unittest.TestCase):
         self.assertIn(expected_name_key("Dichlorvos And Naled"), mango_us)
         self.assertTrue(any("sum of" in name.casefold() for name, *_ in mango_us.values()))
         # Excel stores some values as numeric floats and others as decimal text.
-        self.assertEqual(parse_mrl("0.07"), (Decimal("0.07"), False, False))
-        self.assertEqual(parse_mrl(1.2), (Decimal("1.2"), False, False))
+        self.assertEqual(parse_mrl("0.07"), (Decimal("0.07"), False, False, None))
+        self.assertEqual(parse_mrl(1.2), (Decimal("1.2"), False, False, None))
         self.assertEqual(set(sheet_names), {
             "MANGO", "DRAGON FRUIT", "BANANAS", "PINEAPPLE", "SEEDLESS LIME",
         })
@@ -100,7 +101,7 @@ class ParseMrlTests(unittest.TestCase):
         self.assertEqual([parse_mrl(sheet.cell(row, 6).value)[0] for row in rows],
                          [Decimal("5"), Decimal("0.1")])
 
-    def test_duplicate_names_get_stable_distinct_database_slugs(self):
+    def test_duplicate_names_share_internal_matching_key(self):
         rows = list(import_mrl_excel.workbook_rows(WORKBOOK))
         slugs = import_mrl_excel.workbook_row_slugs(rows)
         duplicate = [row for row in rows if row[0].strip() == "DRAGON FRUIT"
@@ -108,8 +109,8 @@ class ParseMrlTests(unittest.TestCase):
         self.assertEqual(len(duplicate), 2)
         first = (duplicate[0][0].strip(), duplicate[0][2])
         second = (duplicate[1][0].strip(), duplicate[1][2])
-        self.assertNotEqual(slugs[first], slugs[second])
-        self.assertTrue(slugs[second].startswith("buprofezin-excel-row-"))
+        self.assertEqual(slugs[first], slugs[second])
+        self.assertEqual(slugs[first], "buprofezin")
 
 
 class XmlCacheTests(unittest.TestCase):

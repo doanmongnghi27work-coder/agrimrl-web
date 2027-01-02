@@ -20,6 +20,7 @@ import asyncio
 import glob
 import hashlib
 import os
+from collections import Counter, defaultdict
 import re
 import sys
 import unicodedata
@@ -181,10 +182,10 @@ def find_eu_excel_files(explicit_paths=None):
     if explicit_paths:
         return [str(Path(p)) for p in explicit_paths if os.path.isfile(p)]
     patterns = [
-        "Export_Pesticide_residue_CurrentMRl*.xlsx",
-        "data/Export_Pesticide_residue_CurrentMRl*.xlsx",
-        "/home/antigravity/upload/Export_Pesticide_residue_CurrentMRl*.xlsx",
-        "/home/antigravity/Export_Pesticide_residue_CurrentMRl*.xlsx",
+        "Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
+        "data/Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
+        "/home/antigravity/upload/Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
+        "/home/antigravity/Export_Pesticide_residue_CurrentMR[lL]*.xlsx",
     ]
     found = []
     for pat in patterns:
@@ -193,7 +194,7 @@ def find_eu_excel_files(explicit_paths=None):
     return list(dict.fromkeys(found))
 
 
-def parse_eu_excel(path: str):
+def parse_eu_excel(path: str, source_counts=None):
     """
     Parse official EU Excel export (Export_Pesticide_residue_CurrentMRl*.xlsx).
     Recognizes headers [Code, Pesticide residue, Maximum residue level]
@@ -204,6 +205,7 @@ def parse_eu_excel(path: str):
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     by_commodity = {}
     seen_rows = set()
+    raw_counts = Counter()
     try:
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
@@ -246,6 +248,9 @@ def parse_eu_excel(path: str):
                     target_en = _infer_eu_commodity_from_text(str(row[col_map["product"]] or ""))
                 if not target_en:
                     continue
+                raw_counts[target_en] += 1
+                if source_counts is not None:
+                    source_counts[target_en] += 1
 
                 # Repeated export rows are not separate regulations. Keep distinct
                 # values and residue qualifiers, including (R), (F) and (R,F).
@@ -274,6 +279,8 @@ def parse_eu_excel(path: str):
                 })
     finally:
         wb.close()
+    for commodity, count in raw_counts.items():
+        print(f"[EU EXCEL] {commodity}: source={count}, unique={len(by_commodity.get(commodity, []))}, duplicates={count - len(by_commodity.get(commodity, []))}")
     return by_commodity
 
 
@@ -344,16 +351,19 @@ def load_eu_xml_fallback(data_dir: str = "data"):
     return by_commodity, f"eu_mrl*.xml ({len(xml_files)} files)"
 
 
-def fetch_eu_source(eu_excel_paths=None):
+def fetch_eu_source(eu_excel_paths=None, source_counts=None):
     excel_files = find_eu_excel_files(eu_excel_paths)
     if excel_files:
         merged = {}
         for path in excel_files:
-            part = parse_eu_excel(path)
+            part_counts = Counter()
+            part = parse_eu_excel(path, part_counts)
             for en_name, rows in part.items():
                 # Single official Excel source per commodity: keep first file that covers it
                 if en_name not in merged and rows:
                     merged[en_name] = rows
+                    if source_counts is not None:
+                        source_counts[en_name] = part_counts[en_name]
         return merged, f"excel:{','.join(os.path.basename(p) for p in excel_files)}"
     return load_eu_xml_fallback()
 
@@ -584,9 +594,9 @@ def fetch_kr_source():
         return {}, f"ERROR:{exc}"
 
 
-def fetch_market_source(market_code: str, eu_excel_paths=None):
+def fetch_market_source(market_code: str, eu_excel_paths=None, source_counts=None):
     if market_code == "EU":
-        return fetch_eu_source(eu_excel_paths)
+        return fetch_eu_source(eu_excel_paths, source_counts)
     if market_code == "US":
         return fetch_us_source()
     if market_code == "JP":
@@ -790,6 +800,69 @@ def fetch_db_row_count(conn, commodity_id: str, market_code: str) -> int:
         return int(cur.fetchone()["cnt"])
 
 
+def load_database_url():
+    """Read the local .env without logging its contents. Environment takes precedence."""
+    if os.environ.get("DATABASE_URL", "").strip():
+        return os.environ["DATABASE_URL"].strip()
+    env_path = Path(__file__).with_name(".env")
+    if not env_path.is_file():
+        return ""
+    for line in env_path.read_text(encoding="utf-8-sig").splitlines():
+        match = re.match(r"^\s*(?:export\s+)?DATABASE_URL\s*=\s*(.*?)\s*$", line)
+        if match:
+            value = match.group(1)
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            return value.strip()
+    return ""
+
+
+def compare_snapshot(conn, commodity_id, market_code, source_rows):
+    """Count logical changes to MRL values, flags and status without writing."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT ai.standard_name_en, mr.mrl_value, mr.is_lod, mr.is_default_mrl,
+                   mr.status, to_jsonb(mr)->>'mrl_value_text' AS mrl_value_text
+            FROM mrl_records mr JOIN active_ingredients ai ON ai.ingredient_id = mr.ingredient_id
+            WHERE mr.commodity_id::text = %s AND mr.market_code = %s
+        """, (commodity_id, market_code))
+        existing = cur.fetchall()
+
+    def signature(name, value, lod, default, status, text):
+        number = Decimal(str(value)).normalize() if value is not None else None
+        return (str(name).strip().casefold(), number, bool(lod), bool(default),
+                str(status or "active"), str(text or "").strip())
+
+    old = Counter(signature(r["standard_name_en"], r["mrl_value"], r["is_lod"],
+                            r["is_default_mrl"], r["status"], r["mrl_value_text"]) for r in existing)
+    new = Counter(signature(r["ingredient_name"], r["mrl_value"], r.get("is_lod"),
+                            r.get("is_default_mrl"), r.get("status"), r.get("mrl_value_text")) for r in source_rows)
+    removed, added = old - new, new - old
+    old_names, new_names = Counter(), Counter()
+    for key, count in removed.items():
+        old_names[key[0]] += count
+    for key, count in added.items():
+        new_names[key[0]] += count
+    changed = sum((old_names & new_names).values())
+    return {"db_rows": len(existing), "add": sum(added.values()) - changed,
+            "update": changed, "delete": sum(removed.values()) - changed}
+
+
+def deduplicate_source_rows(rows):
+    """Remove identical source records while retaining distinct dates and definitions."""
+    seen = set()
+    result = []
+    for row in rows:
+        key = (clean_raw_name(row["ingredient_name"]).casefold(), row.get("mrl_value"),
+               row.get("mrl_value_text"), bool(row.get("is_lod")), bool(row.get("is_default_mrl")),
+               row.get("status") or "active", row.get("valid_from"), row.get("doc_number"),
+               row.get("residue_definition"))
+        if key not in seen:
+            seen.add(key)
+            result.append(row)
+    return result
+
+
 def fetch_api_matrix_rows(commodity_id: str, market_code: str, api_base: str = "") -> int:
     if api_base:
         import json
@@ -847,7 +920,9 @@ def main(argv=None):
     selected_markets = [m.strip().upper() for m in args.markets.split(",") if m.strip()]
     selected_filters = [c.strip().upper() for c in args.commodities.split(",") if c.strip()]
 
-    db_url = os.environ.get("DATABASE_URL", "").strip()
+    db_url = load_database_url()
+    if db_url:
+        os.environ.setdefault("DATABASE_URL", db_url)
     if args.apply and not db_url:
         print("ERROR: DATABASE_URL environment variable is required for --apply.", file=sys.stderr)
         return 2
@@ -855,7 +930,13 @@ def main(argv=None):
     conn = None
     mrl_cols = {}
     if db_url:
-        conn = psycopg2.connect(db_url, cursor_factory=RealDictCursor)
+        try:
+            conn = psycopg2.connect(db_url, cursor_factory=RealDictCursor)
+        except psycopg2.Error:
+            print("ERROR: Could not connect to PostgreSQL; check DATABASE_URL and connectivity.", file=sys.stderr)
+            return 2
+        if args.dry_run:
+            conn.set_session(readonly=True, autocommit=False)
         with conn.cursor() as cur:
             mrl_cols = introspect_mrl_columns(cur)
         core_commodities = load_core8_from_db(conn)
@@ -877,8 +958,10 @@ def main(argv=None):
 
     try:
         for market_code in selected_markets:
+            source_counts = Counter()
             try:
-                data_by_en, source_label = fetch_market_source(market_code, eu_excel_paths=args.eu_excel)
+                data_by_en, source_label = fetch_market_source(market_code, eu_excel_paths=args.eu_excel,
+                                                               source_counts=source_counts)
             except Exception as exc:
                 data_by_en, source_label = {}, f"ERROR:{exc}"
             print(f"[SOURCE] {market_code}: {source_label} (commodities={len(data_by_en)})")
@@ -887,11 +970,14 @@ def main(argv=None):
                 comm_id = comm.get("commodity_id")
                 en_name = comm["name_en"]
                 codex = comm["codex_code"]
-                src_rows = data_by_en.get(en_name, [])
+                raw_rows = data_by_en.get(en_name, [])
+                raw_count = source_counts.get(en_name, len(raw_rows))
+                src_rows = deduplicate_source_rows(raw_rows)
                 src_count = len(src_rows)
 
                 db_count = "-"
                 api_count = "-"
+                changes = "- / - / -"
                 status = "SKIPPED"
 
                 if src_count == 0 or source_label.startswith("ERROR:") or source_label.startswith("SKIPPED:"):
@@ -912,19 +998,23 @@ def main(argv=None):
                 if conn and comm_id:
                     try:
                         db_count = fetch_db_row_count(conn, comm_id, market_code)
-                        api_count = fetch_api_matrix_rows(comm_id, market_code, api_base=args.api_base)
+                        if args.dry_run and src_count and not source_label.startswith(("ERROR:", "SKIPPED:")):
+                            diff = compare_snapshot(conn, comm_id, market_code, src_rows)
+                            changes = f"{diff['add']} / {diff['update']} / {diff['delete']}"
+                        if args.api_base or not args.dry_run:
+                            api_count = fetch_api_matrix_rows(comm_id, market_code, api_base=args.api_base)
                     except Exception as exc:
                         api_count = f"ERR:{exc}"
 
-                report_rows.append((f"{comm['name_vi']} / {en_name}", codex, market_code, src_count, db_count, api_count, status))
+                report_rows.append((f"{comm['name_vi']} / {en_name}", codex, market_code, raw_count, src_count, db_count, api_count, changes, status))
     finally:
         if conn:
             conn.close()
 
-    print("\n| Commodity | Codex | Market | source_rows | db_rows | api_matrix_rows (only_regulated=true) | status |")
-    print("|---|---|---|---:|---:|---:|---|")
-    for label, codex, m_code, src_c, db_c, api_c, st in report_rows:
-        print(f"| {label} | {codex} | {m_code} | {src_c} | {db_c} | {api_c} | {st} |")
+    print("\n| Commodity | Codex | Market | source_rows | unique_rows | db_rows | api_matrix_rows | add / update / delete | status |")
+    print("|---|---|---|---:|---:|---:|---:|---|---|")
+    for label, codex, m_code, raw_c, src_c, db_c, api_c, changes, st in report_rows:
+        print(f"| {label} | {codex} | {m_code} | {raw_c} | {src_c} | {db_c} | {api_c} | {changes} | {st} |")
     return 0
 
 

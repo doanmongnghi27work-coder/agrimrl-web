@@ -8,6 +8,21 @@ from main import build_cell_payload
 
 
 class ActiveUpcomingPayloadTests(unittest.TestCase):
+    def test_numeric_and_text_mrl_are_both_available(self):
+        row = {"status": "active", "valid_from": date.today(),
+               "mrl_value": 0.01, "mrl_value_text": "0.01*", "is_lod": True,
+               "is_default_mrl": False, "document_number": None,
+               "document_title": None, "effective_date": None, "source_url": None,
+               "ai_summary_vi": None, "market_residue_definition": None, "footnotes": None}
+        cell = build_cell_payload([row], "ingredient-id", "JP")
+        self.assertEqual(cell["current_mrl"], 0.01)
+        self.assertEqual(cell["current_mrl_text"], "0.01*")
+        self.assertTrue(cell["is_lod"])
+        row["mrl_value"], row["mrl_value_text"] = 0, "Not Detected"
+        cell = build_cell_payload([row], "ingredient-id", "JP")
+        self.assertIsNone(cell["current_mrl"])
+        self.assertEqual(cell["current_mrl_text"], "Not Detected")
+
     def test_active_stays_primary_and_future_is_separate(self):
         today = date.today()
         records = [

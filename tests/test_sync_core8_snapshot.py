@@ -57,6 +57,23 @@ class FakeConnection:
 
 
 class MatrixAndSnapshotTests(unittest.TestCase):
+    def test_deduplicate_source_preserves_distinct_dates_and_values(self):
+        row = {"ingredient_name": "Copper (F)", "mrl_value": 0.01, "valid_from": "2026-01-01"}
+        rows = [row, dict(row), {**row, "valid_from": "2027-01-01"}, {**row, "mrl_value": 0.02}]
+        self.assertEqual(len(snap.deduplicate_source_rows(rows)), 3)
+
+    def test_read_only_snapshot_comparison_counts_changes(self):
+        def record(name, value):
+            return {"standard_name_en": name, "mrl_value": value, "is_lod": False,
+                    "is_default_mrl": False, "status": "active", "mrl_value_text": None}
+        conn = FakeConnection([[record("A", 1), record("B", 2), record("C", 3)]])
+        source = [{"ingredient_name": name, "mrl_value": value} for name, value in
+                  (("A", 1), ("B", 4), ("D", 5))]
+        self.assertEqual(snap.compare_snapshot(conn, "comm-1", "EU", source),
+                         {"db_rows": 3, "add": 1, "update": 1, "delete": 1})
+        self.assertTrue(conn.cur.executed[0][0].strip().startswith("SELECT"))
+        self.assertFalse(conn.committed)
+
     def test_matrix_ids_cte_excludes_market_ingredient_status_and_keeps_default_mrl(self):
         comm = {"commodity_id": "comm-1", "codex_code": "FI 0345", "name_vi": "Xoài", "name_en": "Mango"}
         ing_rows = [
@@ -135,7 +152,8 @@ class MatrixAndSnapshotTests(unittest.TestCase):
         self.assertNotIn("UNION", ids_query)
         self.assertNotIn("market_ingredient_status", ids_query)
         self.assertNotIn("is_default_mrl = FALSE", ids_query)
-        self.assertNotIn("mr.is_default_mrl = TRUE", ids_query)
+        self.assertIn("JFCRF Uniform Limit 0.01 mg/kg", ids_query)
+        self.assertIn("MFDS Food Code Annex 4 - Default 0.01 mg/kg", ids_query)
         self.assertIn("mrl_value IS NOT NULL", ids_query)
         self.assertEqual(res["total_ingredients"], 1)
         self.assertEqual(res["rows"][0]["standard_name_en"], "Abamectin (R)")

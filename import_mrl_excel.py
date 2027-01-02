@@ -199,7 +199,7 @@ def latest_eu_xml_values(matcher):
 
 def ingredient_match_slugs(name):
     canonical = eu_ingredient_name(name)
-    candidates = [canonical_ingredient_key(name), name, canonical]
+    candidates = [name, canonical_ingredient_key(name), canonical]
     folded = canonical.casefold()
     if " (sum of " in folded:
         candidates.append(canonical[:folded.index(" (sum of ")].strip())

@@ -41,16 +41,17 @@ class ImportPlan:
                 valid_from, mrl_value DESC, is_lod DESC"""),
             "index": sql.SQL("CREATE INDEX ON eu_unique (ingredient_id, commodity_id, established_by_doc_id, valid_from)"),
             "analyze": sql.SQL("ANALYZE eu_unique"),
-            "update": sql.SQL("""UPDATE mrl_records m SET mrl_value = s.mrl_value, is_lod = s.is_lod,
-                market_residue_definition = COALESCE(s.market_residue_definition, m.market_residue_definition),
-                footnotes = COALESCE(s.footnotes, m.footnotes)
+            "update": sql.SQL("""UPDATE mrl_records m SET mrl_value = s.mrl_value,
+                is_lod = s.is_lod, is_default_mrl = s.is_default_mrl,
+                market_residue_definition = s.market_residue_definition,
+                footnotes = s.footnotes
                 FROM eu_unique s WHERE m.market_code = %s AND m.ingredient_id = s.ingredient_id
                 AND m.commodity_id = s.commodity_id AND m.established_by_doc_id = s.established_by_doc_id
                 AND m.valid_from = s.valid_from
-                AND (m.mrl_value, m.is_lod, m.market_residue_definition, m.footnotes)
-                    IS DISTINCT FROM (s.mrl_value, s.is_lod,
-                    COALESCE(s.market_residue_definition, m.market_residue_definition),
-                    COALESCE(s.footnotes, m.footnotes))"""),
+                AND (m.mrl_value, m.is_lod, m.is_default_mrl,
+                     m.market_residue_definition, m.footnotes)
+                    IS DISTINCT FROM (s.mrl_value, s.is_lod, s.is_default_mrl,
+                    s.market_residue_definition, s.footnotes)"""),
             "insert": sql.SQL("""INSERT INTO mrl_records ({}, market_code)
                 SELECT s.*, %s FROM eu_unique s WHERE NOT EXISTS (
                 SELECT 1 FROM mrl_records m WHERE m.market_code = %s
