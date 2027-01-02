@@ -203,6 +203,7 @@ def parse_eu_excel(path: str):
     """
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     by_commodity = {}
+    seen_rows = set()
     try:
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
@@ -245,6 +246,14 @@ def parse_eu_excel(path: str):
                     target_en = _infer_eu_commodity_from_text(str(row[col_map["product"]] or ""))
                 if not target_en:
                     continue
+
+                # Repeated export rows are not separate regulations. Keep distinct
+                # values and residue qualifiers, including (R), (F) and (R,F).
+                row_key = (target_en, pest_name.casefold(), parsed["mrl_value"],
+                           parsed["mrl_value_text"], parsed["is_lod"], parsed["is_default_mrl"])
+                if row_key in seen_rows:
+                    continue
+                seen_rows.add(row_key)
 
                 eu_code = ""
                 if col_map["code"] is not None and col_map["code"] < len(row) and row[col_map["code"]] is not None:
@@ -700,13 +709,7 @@ def apply_pair_snapshot(conn, commodity_id: str, market_code: str, rows: list, m
         # 2. Ensure ingredients (append-only)
         ing_map = ensure_ingredients_append_only(cur, [r["ingredient_name"] for r in rows])
 
-        # 3. Delete old snapshot for this exact (commodity_id, market_code)
-        cur.execute(
-            "DELETE FROM mrl_records WHERE commodity_id::text = %s AND market_code = %s;",
-            (commodity_id, market_code),
-        )
-
-        # 4. Bulk insert new snapshot rows
+        # 3. Prepare replacement rows before deleting the old snapshot.
         insert_cols = [
             "ingredient_id",
             "commodity_id",
@@ -727,14 +730,13 @@ def apply_pair_snapshot(conn, commodity_id: str, market_code: str, rows: list, m
         for r in rows:
             ing_id = ing_map.get(clean_raw_name(r["ingredient_name"]).casefold())
             if not ing_id:
-                continue
+                raise ValueError("Ingredient could not be resolved; existing snapshot retained")
             m_val = r["mrl_value"]
             if m_val is None and not has_text_col:
-                # Without mrl_value_text column, do not insert blank/NULL placeholder rows (e.g. 'No MRL Required').
-                continue
+                raise ValueError("Text MRL cannot be stored in this schema; existing snapshot retained")
             dnum = r.get("doc_number") or f"{market_code} Snapshot {date.today().isoformat()}"
             if m_val is None and not mrl_val_nullable:
-                m_val = 0.0
+                raise ValueError("Schema cannot store text MRL without a numeric value; existing snapshot retained")
             status = r.get("status") or "active"
             if status not in ("active", "upcoming"):
                 status = "active"
@@ -756,6 +758,12 @@ def apply_pair_snapshot(conn, commodity_id: str, market_code: str, rows: list, m
                 tup.append(r.get("mrl_value_text"))
             values.append(tuple(tup))
 
+        if not values:
+            raise ValueError("No insertable MRL rows; existing snapshot retained")
+        cur.execute(
+            "DELETE FROM mrl_records WHERE commodity_id::text = %s AND market_code = %s;",
+            (commodity_id, market_code),
+        )
         if values:
             col_sql = ", ".join(insert_cols)
             execute_values(
@@ -869,7 +877,10 @@ def main(argv=None):
 
     try:
         for market_code in selected_markets:
-            data_by_en, source_label = fetch_market_source(market_code, eu_excel_paths=args.eu_excel)
+            try:
+                data_by_en, source_label = fetch_market_source(market_code, eu_excel_paths=args.eu_excel)
+            except Exception as exc:
+                data_by_en, source_label = {}, f"ERROR:{exc}"
             print(f"[SOURCE] {market_code}: {source_label} (commodities={len(data_by_en)})")
 
             for comm in core_commodities:
