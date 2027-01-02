@@ -1001,7 +1001,8 @@ def main(argv=None):
                         if args.dry_run and src_count and not source_label.startswith(("ERROR:", "SKIPPED:")):
                             diff = compare_snapshot(conn, comm_id, market_code, src_rows)
                             changes = f"{diff['add']} / {diff['update']} / {diff['delete']}"
-                        api_count = fetch_api_matrix_rows(comm_id, market_code, api_base=args.api_base)
+                        if args.api_base or not args.dry_run:
+                            api_count = fetch_api_matrix_rows(comm_id, market_code, api_base=args.api_base)
                     except Exception as exc:
                         api_count = f"ERR:{exc}"
 
