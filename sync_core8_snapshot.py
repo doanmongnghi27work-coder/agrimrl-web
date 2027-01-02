@@ -213,14 +213,14 @@ def parse_eu_excel(path: str):
 
             for idx, row in enumerate(row_buffer[:25]):
                 vals = [normalize_header(c) for c in row]
-                code_col = next((i for i, v in enumerate(vals) if v in ("code", "code number", "product code")), None)
+                code_col = next((i for i, v in enumerate(vals) if v in ("code", "code number", "product code", "pesticide id")), None)
                 pest_col = next((i for i, v in enumerate(vals) if "pesticide residue" in v or v == "pesticide" or v == "active substance"), None)
                 mrl_col = next((i for i, v in enumerate(vals) if "maximum residue level" in v or v in ("mrl", "current mrl")), None)
-                if pest_col is not None and mrl_col is not None:
+                if pest_col is not None and mrl_col is not None and pest_col != mrl_col:
                     header_idx = idx
                     col_map = {"code": code_col, "pesticide": pest_col, "mrl": mrl_col}
                     # Optional product/commodity column for multi-crop sheets
-                    prod_col = next((i for i, v in enumerate(vals) if "product" in v or "commodity" in v or "crop" in v), None)
+                    prod_col = next((i for i, v in enumerate(vals) if ("product" in v or "commodity" in v or "crop" in v) and i not in (pest_col, mrl_col)), None)
                     col_map["product"] = prod_col
                     break
                 preamble_texts.extend(str(c) for c in row if c not in (None, ""))

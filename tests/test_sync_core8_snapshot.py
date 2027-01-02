@@ -170,12 +170,16 @@ class MatrixAndSnapshotTests(unittest.TestCase):
         try:
             wb = openpyxl.Workbook()
             ws = wb.active
-            ws.title = "Mango"
-            ws.append(["Code", "Pesticide residue", "Maximum residue level"])
-            ws.append(["1000010", "Abamectin (R)", "0.01*"])
-            ws.append(["1000020", "Azoxystrobin", "4"])
-            ws.append(["1000030", "Triflumezopyrim", None])
-            ws.append(["1000040", "BlankString", "   "])
+            ws.title = "MRL Values"
+            ws.append(["Pesticides Web Version - EU MRLs (File created on 31/12/2026)"])
+            ws.append([])
+            ws.append(["Pesticide residues and maximum residue levels (mg/kg)"])
+            ws.append(["Selected Product: 0163030 - Mangoes"])
+            ws.append(["Pesticide Id", "Pesticide residue", "Maximum residue level (mg/kg)"])
+            ws.append(["1", "Abamectin (R)", "0.01*"])
+            ws.append(["2", "Azoxystrobin", "4"])
+            ws.append(["2537", "Triflumezopyrim", None])
+            ws.append(["4", "BlankString", "   "])
             wb.save(path)
 
             parsed = snap.parse_eu_excel(path)
